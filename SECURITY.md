@@ -49,7 +49,8 @@
   `sw_connect` 的连接集合决定**本会话看到什么**（`sw_exec` 是否可用、提示词里有没有机器清单），
   但它**拦不住**会拼路径的模型，两条已验证的绕行：
   1. **fs 面**：官方 `read`/`write`/`edit`/`glob`/`grep` 传 `ssh://<id>/…` 即直达该机器——路由是
-     **注册表级**（任何已注册机器都可解析），不查会话；
+     **注册表级**（任何已注册机器都可解析），不查会话。首次访问用注册表凭据建连；围栏档下这次访问
+     （包括读）在组件缺失或过旧时可能自动部署。组件打不开或部署不了时，读退回 SFTP；
   2. **exec 面**：官方 `bash`/`pwsh` 工具把模型给的 `workdir` **原样**当 `spec.cwd`
      （`dsh-tool-bash`：`...args.workdir !== void 0 ? { cwd: args.workdir } : {}`，`resolveWorkdir`
      只把**相对**路径接到会话 cwd），混合门面按 `worldOfCwd(spec.cwd)` 路由 ⇒ 零连接的本地会话
@@ -64,7 +65,7 @@
   bubblewrap 必须装在远端；没有可用的 bwrap 时，内核有 Landlock 就降到那一档（无独立 `/tmp`、无 PID 隔离；`workspace-write` 下 `/tmp` 可写但是共享的真实目录；Landlock ABI 1 限制不了 rename/reparent（REFER），ABI 低于 3 限制不了 truncate），
   两者都没有则围栏档只能读。远端没有 ripgrep 时，`core.deploy` 会试着拉取官方 `rg` 放到组件旁，失败不阻断部署。
   远程组件缺失或架构不符时，围栏档的写与 spawn 是 `SANDBOX_UNAVAILABLE`（UAT I9-9 **反转**：
-  `read-only` 下官方 `write` 工作区外失败且文件不存在），读仍走 SFTP；只有 `danger-full-access`
+  `read-only` 下官方 `write` 工作区外失败且文件不存在）。组件打不开或部署不了时，读退回 SFTP（并非每次都会先部署）；只有 `danger-full-access`
   在没有组件时是 SFTP + 裸 exec。宿主组合里没有 `sandboxPolicy` 服务时按 `read-only` 处理（fail-safe）。
   交互终端见下一条（`ADR-0031` §4 拆两半）。供应链（二进制来源、签名、校验和）是新信任根。
 - **围栏改走 `confine` 逐次策略后的收窄清单（`ADR-0031` §5，所有者 2026-10-08 接受 / 10-11 实施）**：
