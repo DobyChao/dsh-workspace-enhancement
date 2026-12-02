@@ -1,25 +1,25 @@
 # 项目状态（生成文件，请勿手改）
 
 > 由 `npm run status` 从 git / package.json / test/ / docs/backlog.md 生成。
-> 生成时间：2026-11-27 09:02 UTC · 唯一待办真相源：`docs/backlog.md`
+> 生成时间：2026-12-02 11:59 UTC · 唯一待办真相源：`docs/backlog.md`
 
 ## 版本与提交
 
 | 项 | 值 |
 |---|---|
-| package.json 版本 | `0.2.10` |
+| package.json 版本 | `0.2.11` |
 | npm 已发布版本 | `0.2.10` |
 | 最新 tag | `v0.2.10` |
-| 分支 / HEAD | `cursor/readme-claim-audit-8d38` / `1163717` |
-| HEAD 提交 | `docs(readme): refresh the README around current features (#104)` (2026-11-27) |
-| 与远端 | in sync with origin/master |
+| 分支 / HEAD | `cursor/bump-0.2.11-ba5c` / `533c920` |
+| HEAD 提交 | `chore(release): prepare 0.2.11` (2026-12-02) |
+| 与远端 | 1 ahead / 0 behind origin/master |
 
 ## 质量
 
 | 项 | 值 |
 |---|---|
-| 单测文件 | 93 |
-| 单测用例（静态计数） | 845 |
+| 单测文件 | 95 |
+| 单测用例（静态计数） | 859 |
 | E2E 场景文件 | 8 |
 | ADR | 32 |
 | 轮次报告 | 61 |
@@ -29,7 +29,7 @@
 | 状态 | 数量 |
 |---|---|
 | `todo` | 9 |
-| `doing` | 2 |
+| `doing` | 4 |
 | `blocked` | 5 |
 | `done` | 121 |
 | `shipped` | 17 |
