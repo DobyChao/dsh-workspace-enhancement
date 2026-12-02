@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+## [0.2.11](https://github.com/DobyChao/dsh-workspace-enhancement) (2026-12-02)
+
+0.2.10 之后合入 master、随本版发布。远程组件仍是 `0.2.9`（本版不改 Go 源码、不重部署）。peer 范围不变。
+
 ### 修复
 
 - **目录选择器滚轮透传到下层（`BUG-32`）**：选择器渲染在侧栏 viewport 内、不在 section scroller 里。宿主对冒泡上来的 wheel 调用 `preventDefault`，列表因此不滚动，下面的页面在滚。遮罩上用原生监听 `stopPropagation`（不 `preventDefault`），目录列表和连接列表加 `overscroll-behavior: contain`。
