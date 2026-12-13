@@ -38,7 +38,7 @@ import type { SshFileSystemEngine } from './filesystem.ts'
 import { parseSshTargetKey, resolveSshCwd, resolveSshTargetKey, sshTargetKey } from './transport.ts'
 import type { FileSystemBranch } from './mixed.ts'
 import { applyHunks, DIFF_BASIS_MAX_BYTES, seamFsError } from './fs-patch.ts'
-import type { FsDeleteResult, FsMoveOptions, FsMoveResult, PatchHunk } from './fs-patch.ts'
+import type { FsDeleteResult, FsMoveOptions, FsMoveResult, FsWriteBytesOutcome, PatchHunk } from './fs-patch.ts'
 
 const BINARY_SAMPLE_BYTES = 8192
 
@@ -360,6 +360,50 @@ export class CoreFileSystem implements FileSystemBranch {
       }
       const before = existing === undefined ? null : normalizeLineEndings(await this.readText(target, signal).catch(() => ''))
       return this.writeUnlocked(target, content, expected?.kind === 'createIfAbsent', existing === undefined, before, signal)
+    })
+  }
+
+  /**
+   * Publish exact bytes through `fs.write`. The payload is base64 of the
+   * given bytes, not `Buffer.from(text, 'utf8')`, so NUL and non-UTF-8
+   * survive. Intent checks match the 0.3.0 local backend.
+   */
+  async writeBytes(
+    target: FsTarget,
+    data: Uint8Array,
+    expected?: FsWriteIntent,
+    signal?: AbortSignal,
+  ): Promise<FsWriteBytesOutcome> {
+    return this.withLock(String(target.targetKey), async () => {
+      const existing = await this.stat(target, signal)
+      if (existing !== undefined && existing.type !== 'file') {
+        throw new FsError(`cannot write "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
+      }
+      if (expected?.kind === 'replaceIfVersion') {
+        if (existing === undefined) {
+          throw new FsError(`cannot write "${target.displayPath}": file no longer exists`, 'FS_STALE_VERSION')
+        }
+        if (existing.version !== expected.version) {
+          throw new FsError(`cannot write "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION')
+        }
+      } else if (expected?.kind === 'createIfAbsent' && existing !== undefined) {
+        throw new FsError(`cannot overwrite existing "${target.displayPath}" without reading it first`, 'FS_NOT_OBSERVED')
+      }
+      const route = resolveSshTargetKey(this.ctx, String(target.targetKey))
+      try {
+        const raw = await this.client.call(CORE_METHODS.fsWrite, {
+          path: route.path,
+          b64: Buffer.from(data).toString('base64'),
+          createIfAbsent: expected?.kind === 'createIfAbsent',
+        }, signal)
+        const st = asStat(raw)
+        return {
+          operation: existing === undefined ? 'create' : 'update',
+          version: st?.version ?? FsVersion('core:unknown'),
+        }
+      } catch (error: unknown) {
+        throw mapRpc(error, 'write', target.displayPath, signal, this.mode)
+      }
     })
   }
 
@@ -723,6 +767,20 @@ export class CoreRoutingFileSystem implements FileSystemBranch {
   ): Promise<FsWriteOutcome> {
     const branch = await this.delegate(this.idOfTarget(target), this.targetOpts(target, signal, sandboxPolicy), 'write')
     return branch.writeText(target, content, expected, signal, sandboxPolicy)
+  }
+
+  async writeBytes(
+    target: FsTarget,
+    data: Uint8Array,
+    expected?: FsWriteIntent,
+    signal?: AbortSignal,
+    sandboxPolicy?: unknown,
+  ): Promise<FsWriteBytesOutcome> {
+    const branch = await this.delegate(this.idOfTarget(target), this.targetOpts(target, signal, sandboxPolicy), 'write')
+    if (branch.writeBytes === undefined) {
+      throw new FsError(`cannot write "${target.displayPath}": byte writes are unavailable`, 'FS_IO_ERROR')
+    }
+    return branch.writeBytes(target, data, expected, signal, sandboxPolicy)
   }
 
   async editText(

@@ -47,6 +47,17 @@ export interface FsMoveOptions {
  */
 type FsVersionBrand = FsWriteOutcome['version']
 
+/**
+ * Outcome of a full-file byte write. Bytes carry no diff basis, so the
+ * outcome reports only the publication (`@deepseek-ai/dsh-fs` 0.3.0
+ * `FsWriteBytesOutcome`). Defined here so the plugin still typechecks on
+ * families whose `dsh-fs` does not export the name.
+ */
+export interface FsWriteBytesOutcome {
+  operation: 'create' | 'update'
+  version: FsVersionBrand
+}
+
 /** Outcome of a guarded delete. `before` is null when no bounded basis exists. */
 export interface FsDeleteResult {
   before: string | null

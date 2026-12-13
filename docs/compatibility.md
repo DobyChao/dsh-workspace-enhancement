@@ -8,7 +8,8 @@
 ## 1. 支持窗口
 
 | 插件版本 | 宿主 `@deepseek-ai/dsh` | 状态 | 说明 |
-|---|---|---|---|
+|---|---|---|---|---|
+| 未发布（0.2.11 之后，`UPSTREAM-15`） | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1`（**联合五家族**） | 支持 | 13 个 seam peer 追加 `^0.3.0-rc.1`（不删旧范围；devDependencies 仍是 `^0.1.7-rc.2`）。`^0.3.0-rc.1` 覆盖同 tuple 的更晚预发布，不含 `0.3.0-alpha.*`。`FileSystem.writeBytes` 在混合门面、SFTP 引擎和远程组件写路径实现。`next` 装 `0.3.0-rc.*`；`next` 离开 0.2.2 后补 `pinned-0.2.2-rc.1`。版本号仍是 `0.2.11`，要等所有者发版才上 npm |
 | 0.2.11（本版，待发布） | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1`（**联合四家族**，与 0.2.10 相同） | 支持 | 插件 `0.2.11`，远程组件仍 `0.2.9`（无 Go 改动，同线不重部署）。peer 不改。收录 [#107](https://github.com/DobyChao/dsh-workspace-enhancement/pull/107) `BUG-32`（目录选择器滚轮留在列表内）、[#101](https://github.com/DobyChao/dsh-workspace-enhancement/pull/101) `BUG-31`（可恢复围栏失败同会话重开一次 serve，Fixes #68）、[#102](https://github.com/DobyChao/dsh-workspace-enhancement/pull/102) `FIX-8` / `INFRA-12` / `UX-18`、[#106](https://github.com/DobyChao/dsh-workspace-enhancement/pull/106) `UX-20`（注册表级 `ssh://` 文件路由）。npm 发布要等本 PR 合并后所有者 Approve |
 | 0.2.10 | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1`（**联合四家族**，与 0.2.9 相同） | 支持 | npm `0.2.10`（2026-11-13，[v0.2.10](https://github.com/DobyChao/dsh-workspace-enhancement/releases/tag/v0.2.10)）。插件 `0.2.10`，远程组件仍 `0.2.9`（无 Go 改动，同线不重部署）。peer 不改。收录 [#99](https://github.com/DobyChao/dsh-workspace-enhancement/pull/99) `BUG-30`（标题栏弹层 portal 到 `document.body`）与 `INFRA-25`（矩阵 U1；首轮实机没有完成记录）。`REQ-I33` 本版不带。 |
 | 0.2.9 | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1`（**联合四家族**） | 支持 | 插件与远程组件同为 `0.2.9`。13 个 seam peer 追加 `^0.2.2-rc.1`（不删旧范围；devDependencies 仍是 `^0.1.7-rc.2`）。`^0.2.2-rc.1` 的 caret 覆盖同一 `[major, minor, patch]` tuple 的更晚预发布（例如 `0.2.2-rc.2`），不含 `0.2.2-alpha.*`。收录 [#97](https://github.com/DobyChao/dsh-workspace-enhancement/pull/97) `patchText` / `deleteFile` / `moveFile`（Fixes #93 / #91）：`SshFileSystem` 与 `writeText` 同一条写路径（引擎 + `confinedWriter`）。这是 npm `0.2.8` 相对宿主 `@deepseek-ai/dsh@0.2.2-rc.1` `FileSystem` 缺的三个抽象成员。版本门仍按 major.minor 接受已部署 0.2.x。`next` 已在装 `0.2.2-rc.1`（`latest` 同版本）；`next` 离开 0.2.1 后补 `pinned-0.2.1-rc.1`。npm `0.2.9`（2026-11-09，[v0.2.9](https://github.com/DobyChao/dsh-workspace-enhancement/releases/tag/v0.2.9)）；tag 打在 2026-11-06 |
@@ -40,6 +41,7 @@
 
 | 日期 | 上游变化 | 症状 | 处置 | 现在被什么挡住 |
 |---|---|---|---|---|
+| 2026-12-13（**`0.3.0-rc.1` `writeBytes` + peer**，`UPSTREAM-15`） | `next`=`0.3.0-rc.1`，`alpha`=`0.3.0-alpha.1`，`latest` 仍 `0.2.2-rc.5`。`FileSystem.prototype` 新增具现 `writeBytes`（默认拒绝）。`@deepseek-ai/dsh-session` 的默认导出挪到 `@deepseek-ai/dsh-session-store`。未认证 `GET /` 为 401 | 旧四家族 pin 装不上 0.3.0。反射契约点名缺 `writeBytes`。`t6` 在升到 0.3.0 的 `dsh-session` 上解不开默认导出。`scripts/boot-smoke.sh` 等裸 `GET /` 200，并 POST 已废弃的 `/dsw/connections.list`（405） | **已修**：peer 追加 `^0.3.0-rc.1`（旧范围保留）。字节写走原锁、意图检查和原子发布；围栏档仍经远程组件，SFTP 用 `Buffer` 不经 UTF-8。`t6` 在默认导出缺失时改载 `dsh-session-store`。`boot-smoke.sh` 兑换 token 后打 `/api`。`scripts/boot-smoke.mjs` 本来就是这条路径 | `test/upstream-write-bytes.test.ts` + `test/mixed-fs-contract.test.ts` + `test/remote-sandbox-wiring.test.ts` + drift（`next` 探 0.3.0，`pinned-0.2.2-rc.1` 补离开的 0.2.2） |
 | 2026-08-30 | 接缝包家族版本劈叉（`dsh-fs`/`dsh-subprocess`/`dsh-timeout` 停在 `^0.1.0-rc.6`，`dsh-llm` 钉 `0.1.1-rc.1`，其余 `^0.1.1-rc.2`） | pnpm hoist 图出现重复副本 → Cordis 服务身份分裂（service/工具注册失效） | 全家族对齐同一 rc；`dependencies` 只留 `ssh2` | `check.mjs` #6「一个 rc 家族」+ #6b「peer 用 rc 通道」 |
 | 2026-09-08 | `@deepseek-ai/dsh-session` 升到 `0.1.2-rc.1`，`Session.events` 数组被 `ownEvents()` / `snapshotEvents()` 取代 | `test/mixed-install.test.ts` 的 t6 静默失败 **2 天无人发现**（无 CI、代理跑不了测试） | 改用 `ownEvents()` | `ci.yml` 全量单测 + `upstream.yml` 每周哨兵 |
 | 2026-09-09（**alpha 预警**） | `alpha` 通道 `0.1.5-alpha.2`：上游 `FileSystem` 新增抽象成员 `readByteRange`；家族新增 `@deepseek-ai/dsh-brand`、`@deepseek-ai/dsh-invariants` | `drift (alpha)` 红：`Non-abstract class 'SshFileSystem' does not implement inherited abstract member readByteRange`（`src/filesystem.ts:589`） | **已处置（2026-09-10）**：见下一行 —— 预警当天还是 alpha，第二天就进了 rc | `upstream.yml` 双通道哨兵 + 自动 issue #7 |
@@ -83,8 +85,9 @@ npm 上 `@deepseek-ai/dsh` 家族有三个通道：`latest` → `next`（rc）�
 
 | 通道 | 现在解析到 | 含义 |
 |---|---|---|
-| `next` | **`0.2.2-rc.5`**（2026-11-20 `npm view`；`latest` 同为 `0.2.2-rc.5`） | 0.2.2 家族探针。联合 pin 的 `^0.2.2-rc.1` 覆盖同 tuple 的更晚预发布（含 `0.2.2-rc.5`），不含 `0.2.2-alpha.*`。红了 = 已声明家族坏了 |
-| `alpha` | **`0.2.2-alpha.3`**（2026-11-20 `npm view`） | 下一代预警。`^0.2.2-rc.1` 不含 alpha（`alpha` < `rc`）。红了 = 提前看，不是合并阻断 |
+| `next` | **`0.3.0-rc.1`**（2026-12-13 `npm view`；`latest` 仍是 `0.2.2-rc.5`） | 0.3.0 家族探针。联合 pin 的 `^0.3.0-rc.1` 覆盖同 tuple 的更晚预发布，不含 `0.3.0-alpha.*`。红了 = 已声明家族坏了 |
+| `alpha` | **`0.3.0-alpha.1`**（2026-12-13 `npm view`） | 下一代预警。`^0.3.0-rc.1` 不含 alpha（`alpha` < `rc`）。红了 = 提前看，不是合并阻断 |
+| `pinned-0.2.2-rc.1` | **`0.2.2-rc.1`** | `next` 已离开 0.2.2 线。精确版本通道。`^0.2.2-rc.1` 的 caret 仍覆盖同 tuple 的 `0.2.2-rc.5`（当前 `latest`） |
 | `pinned-0.2.1-rc.1` | **`0.2.1-rc.1`** | `next` 已离开 0.2.1 线。精确版本通道，安装配方与 `pinned-0.2.0-rc.1` 相同。`^0.2.1-rc.1` 的 caret 仍覆盖同 tuple 的 `0.2.1-rc.2` |
 | `pinned-0.2.0-rc.1` | **`0.2.0-rc.1`** | `next` 已离开 0.2.0 线。精确版本通道，安装配方与 `pinned-0.1.7-rc.2` 相同 |
 | `pinned-0.1.7-rc.2` | **`0.1.7-rc.2`** | 0.1.7 家族精确版本通道（`UPSTREAM-10`） |

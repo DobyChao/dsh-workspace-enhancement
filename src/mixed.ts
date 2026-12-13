@@ -33,7 +33,7 @@ import type {
   FsWriteOutcome,
 } from '@deepseek-ai/dsh-fs'
 import { FsError } from '@deepseek-ai/dsh-fs'
-import type { FsDeleteResult, FsMoveOptions, FsMoveResult, PatchHunk } from './fs-patch.ts'
+import type { FsDeleteResult, FsMoveOptions, FsMoveResult, FsWriteBytesOutcome, PatchHunk } from './fs-patch.ts'
 import type {
   SubprocessHandle,
   SubprocessSpawnSpec,
@@ -301,6 +301,19 @@ export type FileSystemBranch = {
     signal?: AbortSignal,
     sandboxPolicy?: unknown,
   ): Promise<FsMoveResult>
+  /**
+   * Exact-byte write. Optional **on delegates only**: `FileSystem.writeBytes`
+   * arrived as a concrete method on the 0.3.0 line (the base default rejects).
+   * A pre-0.3.0 local backend does not have it. The facade always implements
+   * it and answers `FS_IO_ERROR` when the delegate predates the method.
+   */
+  writeBytes?(
+    target: FsTarget,
+    data: Uint8Array,
+    expected?: FsWriteIntent,
+    signal?: AbortSignal,
+    sandboxPolicy?: unknown,
+  ): Promise<FsWriteBytesOutcome>
 }
 
 /**
@@ -533,6 +546,30 @@ export class MixedFileSystem implements FileSystemBranch {
     return worldOfTargetKey(String(target.targetKey)) === 'remote'
       ? this.remote.writeText(target, content, expected, signal, sandboxPolicy)
       : this.local.writeText(target, content, expected, signal, sandboxPolicy)
+  }
+
+  /**
+   * 0.3.0 host calls `ctx.get('fs').writeBytes`. Remote targets follow the
+   * SSH/core writer (same fence as `writeText`); a local delegate that
+   * predates the method fails with `FS_IO_ERROR` instead of a `TypeError`.
+   */
+  async writeBytes(
+    target: FsTarget,
+    data: Uint8Array,
+    expected?: FsWriteIntent,
+    signal?: AbortSignal,
+    sandboxPolicy?: unknown,
+  ): Promise<FsWriteBytesOutcome> {
+    const remote = worldOfTargetKey(String(target.targetKey)) === 'remote'
+    const branch = remote ? this.remote : this.local
+    const write = branch.writeBytes
+    if (write === undefined) {
+      throw new FsError(
+        `cannot write "${target.displayPath}": the ${remote ? 'remote' : 'local'} filesystem backend does not support byte writes (dsh-fs before the 0.3.0 line)`,
+        'FS_IO_ERROR',
+      )
+    }
+    return write.call(branch, target, data, expected, signal, sandboxPolicy)
   }
 
   /** @inheritdoc — the per-call policy reaches both backends (ADR-0025). */

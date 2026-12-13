@@ -70,17 +70,74 @@ test('installMixedProviders: without a sandbox policy the bare local backend bac
   assert.equal(fs.sandboxMode, undefined)
 })
 
+interface SessionLike {
+  ownEvents(): readonly { type: string; data: { mode?: string } }[]
+}
+
+interface SessionStoreLike {
+  create?: (id: undefined, options: { meta: { cwd: string } }) => SessionLike
+  prepare?: (data: unknown, options: { mode: 'create' }) => SessionLike
+  enter?: (session: SessionLike) => void
+  announce?: (session: SessionLike) => void
+}
+
+/**
+ * `ctx.sessions` plugin. Through 0.2.x it is the default export of
+ * `@deepseek-ai/dsh-session`. 0.3.0 moved that class to
+ * `@deepseek-ai/dsh-session-store` and left `dsh-session` without a default
+ * export. The specifier is computed so typecheck does not require the 0.3.0
+ * package on older hosts.
+ */
+async function loadSessionStore(): Promise<unknown> {
+  const session = await import('@deepseek-ai/dsh-session') as { default?: unknown }
+  if (session.default !== undefined) return session.default
+  const specifier = '@deepseek-ai/' + 'dsh-session-store'
+  const moved = await import(specifier) as { default?: unknown }
+  if (moved.default === undefined) {
+    throw new Error('t6: session store plugin was not found on dsh-session or dsh-session-store')
+  }
+  return moved.default
+}
+
+/** Open one session with `cwd`. Old hosts use `create`; 0.3.0 uses `prepare`. */
+async function openSession(store: SessionStoreLike, cwd: string): Promise<SessionLike> {
+  if (typeof store.create === 'function') return store.create(undefined, { meta: { cwd } })
+  if (typeof store.prepare !== 'function') throw new Error('t6: sessions service has neither create nor prepare')
+  const sessionMod = await import('@deepseek-ai/dsh-session') as {
+    SessionId?: (id: string) => string
+    buildSessionHeader?: (id: string, meta: { cwd: string }) => { id: string }
+  }
+  const rawId = `t6-${Date.now().toString(36)}-${Math.random().toString(16).slice(2)}`
+  const id = typeof sessionMod.SessionId === 'function' ? sessionMod.SessionId(rawId) : rawId
+  const header = typeof sessionMod.buildSessionHeader === 'function'
+    ? sessionMod.buildSessionHeader(id, { cwd })
+    : { version: 4, id, createdAt: Date.now(), cwd, isSeeded: false }
+  const events: unknown[] = []
+  const data = {
+    header,
+    inheritedEventCount: 0,
+    seq: 0,
+    get isEmpty(): boolean { return events.length === 0 },
+    snapshotEvents(): unknown[] { return events.slice() },
+  }
+  const session = store.prepare(data, { mode: 'create' })
+  store.enter?.(session)
+  store.announce?.(session)
+  return session
+}
+
 test('t6: remote sessions are NOT pinned to danger-full-access (REQ-I13)', async () => {
   const ctx = new Context()
-  const { default: SessionStore } = await import('@deepseek-ai/dsh-session')
+  const SessionStore = await loadSessionStore()
   await ctx.plugin(SessionStore)
   const { apply } = await import('../src/plugin.ts')
   apply(ctx, { host: '127.0.0.1', port: 22, username: 'ssh', cwd: '/tmp' })
   const { sshRoutesRoot } = await import('../src/transport.ts')
   const { join } = await import('node:path')
   const remoteCwd = join(sshRoutesRoot(), 'c1', 'srv', 'work')
-  const remote = ctx.get('sessions').create(undefined, { meta: { cwd: remoteCwd } })
-  const local = ctx.get('sessions').create(undefined, { meta: { cwd: process.cwd() } })
+  const sessions = ctx.get('sessions') as SessionStoreLike
+  const remote = await openSession(sessions, remoteCwd)
+  const local = await openSession(sessions, process.cwd())
   const modeOf = (events: readonly { type: string; data: { mode?: string } }[]): string | undefined => {
     for (let i = events.length - 1; i >= 0; i -= 1) {
       if (events[i]?.type === 'sandbox/mode') return events[i].data.mode

@@ -18,6 +18,7 @@
 
 | ID | 标题 | 状态 | 优先级 | 备注 |
 |---|---|---|---|---|
+| UPSTREAM-15 | 宿主 0.3.0-rc.1 文件接缝 | doing | P1 | peer 追加 ^0.3.0-rc.1，旧家族保留。writeBytes 走原写路径。待合并。 |
 | REQ-I31 | 实验性切机器工具 | doing | P2 | 2026-10-27 已合入（PR #86）。待 owner a/b 复测 + UAT 步骤 5–15。见 [笔记](./notes/REQ-I31-switch-machine.md) |
 | BUG-31 | 装好 bubblewrap 后同会话围栏仍失败 | doing | P1 | 可恢复围栏失败（缺 bubblewrap）下一次 require 重开一次；仍失败则 15s 内不再开 serve。版本与缺组件仍等到 close。单测已覆盖。待合并。 |
 | BUG-32 | 目录选择器滚轮透传到下层 | doing | P1 | 选择器画在侧栏 viewport 里且不在其 section scroller 中。宿主对冒泡 wheel 调用 preventDefault，列表不滚、下层页面在滚。遮罩上 stopPropagation（不 preventDefault），滚动容器加 overscroll-behavior: contain。待合并。验收 [滚轮](./uat/BUG-32-picker-wheel.md) |

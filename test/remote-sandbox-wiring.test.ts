@@ -421,6 +421,7 @@ test('subpath fs: a confined write with no remote component hub is refused, neve
   for (const mode of ['read-only', 'workspace-write'] as const) {
     const { fs, target } = subpathFs(mode)
     await assert.rejects(() => fs.writeText(target as never, 'x'), isUnavailable)
+    await assert.rejects(() => fs.writeBytes(target as never, new Uint8Array([1])), isUnavailable)
     await assert.rejects(() => fs.editText(target as never, { oldText: 'a', newText: 'b' } as never), isUnavailable)
     await assert.rejects(() => fs.patchText(target as never, []), isUnavailable)
     await assert.rejects(() => fs.deleteFile(target as never), isUnavailable)
@@ -432,6 +433,7 @@ test('subpath fs: a danger write keeps the plain SFTP path', async () => {
   const { fs, target } = subpathFs('danger-full-access')
   const other = { targetKey: sshTargetKey('c1', '/srv/work/b.txt'), displayPath: '/srv/work/b.txt' }
   await assert.rejects(() => fs.writeText(target as never, 'x'), /TRANSPORT-REACHED: getSftp/)
+  await assert.rejects(() => fs.writeBytes(target as never, new Uint8Array([0, 255])), /TRANSPORT-REACHED: getSftp/)
   await assert.rejects(() => fs.patchText(target as never, []), /TRANSPORT-REACHED: getSftp/)
   await assert.rejects(() => fs.deleteFile(target as never), /TRANSPORT-REACHED: getSftp/)
   await assert.rejects(() => fs.moveFile(target as never, other as never, {}), /TRANSPORT-REACHED: getSftp/)
@@ -441,9 +443,10 @@ test('subpath fs: with the coreHub service a write goes through the remote compo
   const { hub, calls } = fakeHub(new Error('HUB-REACHED'))
   const { fs, target } = subpathFs('workspace-write', hub)
   await assert.rejects(() => fs.writeText(target as never, 'x'), /HUB-REACHED/)
+  await assert.rejects(() => fs.writeBytes(target as never, new Uint8Array([1, 2])), /HUB-REACHED/)
   await assert.rejects(() => fs.patchText(target as never, []), /HUB-REACHED/)
   await assert.rejects(() => fs.deleteFile(target as never), /HUB-REACHED/)
   await assert.rejects(() => fs.moveFile(target as never, target as never, {}), /HUB-REACHED/)
-  assert.equal(calls.length, 4)
+  assert.equal(calls.length, 5)
   assert.equal(calls[0]?.[0], 'c1')
 })
