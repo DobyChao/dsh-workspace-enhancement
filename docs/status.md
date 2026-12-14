@@ -1,18 +1,18 @@
 # 项目状态（生成文件，请勿手改）
 
 > 由 `npm run status` 从 git / package.json / test/ / docs/backlog.md 生成。
-> 生成时间：2026-12-13 09:23 UTC · 唯一待办真相源：`docs/backlog.md`
+> 生成时间：2026-12-14 06:38 UTC · 唯一待办真相源：`docs/backlog.md`
 
 ## 版本与提交
 
 | 项 | 值 |
 |---|---|
-| package.json 版本 | `0.2.11` |
+| package.json 版本 | `0.3.0` |
 | npm 已发布版本 | `0.2.11` |
 | 最新 tag | `v0.2.11` |
-| 分支 / HEAD | `cursor/dsh-0.3.0-compat-8366` / `8c34bff` |
-| HEAD 提交 | `chore(release): bump to 0.2.11 (#108)` (2026-12-02) |
-| 与远端 | in sync with origin/master |
+| 分支 / HEAD | `cursor/release-0.3.0-9461` / `d617ffe` |
+| HEAD 提交 | `chore(release): prepare 0.3.0` (2026-12-14) |
+| 与远端 | 1 ahead / 0 behind origin/master |
 
 ## 质量
 
@@ -22,16 +22,16 @@
 | 单测用例（静态计数） | 865 |
 | E2E 场景文件 | 8 |
 | ADR | 32 |
-| 轮次报告 | 61 |
+| 轮次报告 | 62 |
 
 ## 待办分布（docs/backlog.md）
 
 | 状态 | 数量 |
 |---|---|
 | `todo` | 9 |
-| `doing` | 5 |
+| `doing` | 4 |
 | `blocked` | 5 |
-| `done` | 121 |
+| `done` | 122 |
 | `shipped` | 17 |
 | `dropped` | 17 |
 

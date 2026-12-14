@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+## [0.3.0](https://github.com/DobyChao/dsh-workspace-enhancement) (2026-12-14)
+
+0.2.11 之后合入 master、随本版发布。插件 `0.3.0`，远程组件仍是 `0.2.9`（本版不改 Go 源码、不改版本门、不改 `compatHashes`、不重部署）。peer 在 #113 追加 `^0.3.0-rc.1`，旧范围保留。
+
 ### 变更
 
 - **peer 联合 pin 纳入 0.3.0-rc**（`UPSTREAM-15`）：13 个 seam peer 追加 `^0.3.0-rc.1`，成为 `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1`（旧范围保留；devDependencies 仍是 `^0.1.7-rc.2`）。混合门面、SFTP 引擎和远程组件写路径实现 `writeBytes`（字节原样往返，围栏档仍走组件）。`boot-smoke.sh` 先兑换启动 token，再 `POST /api/dsw/connections.list`。
