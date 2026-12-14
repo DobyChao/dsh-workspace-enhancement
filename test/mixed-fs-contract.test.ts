@@ -12,6 +12,8 @@
  *   门面照 `readByteRange` 的先例补齐（local 委托可选、remote 诚实拒绝）。
  * - UPSTREAM-14：0.2.2 线把 `patchText` / `deleteFile` / `moveFile` 提成抽象成员。
  *   门面三者都实现；老家族的 local 委托没有它们时显式 `FS_IO_ERROR`。
+ * - UPSTREAM-15：0.3.0 线在 `FileSystem.prototype` 上新增具现 `writeBytes`
+ *   （默认拒绝）。门面实现它；老家族的 local 委托没有它时显式 `FS_IO_ERROR`。
  *
  * 为什么是**反射 + 静态清单**两条断言：
  *
@@ -91,10 +93,10 @@ const PRE_015_METHODS = [
 /**
  * 0.1.5 起**已知**的接缝增量：`readByteRange`（0.1.5，UPSTREAM-1）、
  * `watch`（0.1.7，UPSTREAM-5）、`patchText` / `deleteFile` / `moveFile`
- * （0.2.2，UPSTREAM-14）。上游再加方法时，反射断言会点名新名字，
- * 把它挪进这张表并给门面补实现。
+ * （0.2.2，UPSTREAM-14）、`writeBytes`（0.3.0，UPSTREAM-15，基类具现，
+ * 默认拒绝）。上游再加方法时，反射断言会点名新名字，把它挪进这张表并给门面补实现。
  */
-const KNOWN_ADDITIONS = ['readByteRange', 'watch', 'patchText', 'deleteFile', 'moveFile']
+const KNOWN_ADDITIONS = ['readByteRange', 'watch', 'patchText', 'deleteFile', 'moveFile', 'writeBytes']
 
 /** 门面必须实现的**全集**：13 个老方法 + 已知增量。 */
 const REQUIRED_SEAM_METHODS = [...PRE_015_METHODS, ...KNOWN_ADDITIONS].sort()
@@ -224,7 +226,10 @@ test('contract: the installed backend still exposes the 13 pre-0.1.5 seam method
   // （下方反射断言会点名缺实现）；基类丢掉 floor 成员 ⇒ floor 断言红。
   const baseMembers = Object.getOwnPropertyNames(FileSystem.prototype).filter(name => name !== 'constructor').sort()
   const BASE_FLOOR = ['processPathFromHostPath', 'sandboxMode']
-  const BASE_KNOWN = [...BASE_FLOOR, 'watch']
+  // `watch` is concrete on the base from 0.1.7. `writeBytes` is concrete on
+  // the base from 0.3.0 (UPSTREAM-15). Names in BASE_KNOWN may be absent on
+  // older families; a new prototype member that is not listed still fails.
+  const BASE_KNOWN = [...BASE_FLOOR, 'watch', 'writeBytes']
   assert.deepEqual(
     baseMembers.filter(name => !BASE_KNOWN.includes(name)),
     [],
@@ -258,7 +263,7 @@ test('contract: MixedFileSystem covers everything the installed backend exposes'
 test('contract: the reflection assertion turns red when the facade lacks a method', () => {
   // 反例自证：从门面自身的方法集合里删掉方法，断言必须点名它（这正是修复前的形状：
   // `FileSystemBranch` 类型没有该方法 → 门面也没有）。三个踩过的方法都自证一遍。
-  for (const method of ['processPathFromHostPath', 'readByteRange', 'watch', 'patchText', 'deleteFile', 'moveFile']) {
+  for (const method of ['processPathFromHostPath', 'readByteRange', 'watch', 'patchText', 'deleteFile', 'moveFile', 'writeBytes']) {
     const own: Record<string, unknown> = {}
     for (const key of Object.getOwnPropertyNames(MixedFileSystem.prototype)) {
       const descriptor = Object.getOwnPropertyDescriptor(MixedFileSystem.prototype, key)

@@ -110,6 +110,21 @@ export class SideRootSandboxedFileSystem extends SandboxedFileSystem {
         this, source, destination, options, signal, this.policyForAll([source, destination], sandboxPolicy),
       )
     }
+    // 0.3.0 adds concrete `writeBytes` on the sandboxed backend. Same
+    // widening as `writeText`; absent on older families, so this stays a
+    // runtime install (an `override` member is TS4113 there).
+    const writeBytes = proto.writeBytes
+    if (typeof writeBytes === 'function') {
+      self.writeBytes = (
+        target: FsTarget,
+        data: Uint8Array,
+        expected: unknown,
+        signal: AbortSignal | undefined,
+        sandboxPolicy: SandboxExecutionPolicy | undefined,
+      ) => (writeBytes as (...args: unknown[]) => Promise<unknown>).call(
+        this, target, data, expected, signal, this.policyFor(target, sandboxPolicy),
+      )
+    }
   }
 
   /**

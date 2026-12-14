@@ -6,6 +6,9 @@
 # Windows launcher). Works from Git-Bash / WSL / macOS / Linux with `node`,
 # `dsh` and curl on PATH. Always uses an isolated DSH_HOME (default
 # $HOME/.dsh-lab) and a non-production port (default 50599) — never 3080.
+# The probe redeems the launch token before GET / and posts
+# `dsw/connections.list` to `/api/dsw/connections.list` (ADR-0018). A bare
+# GET / is 401 on dsh 0.3.0 until that exchange.
 #
 # Usage:
 #   bash scripts/boot-smoke.sh              # defaults: port 50599, $HOME/.dsh-lab
@@ -66,45 +69,69 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# -- wait for HTTP 200 --------------------------------------------------------
+# -- wait for the launch URL --------------------------------------------------
+# 0.3.0 answers an unauthenticated GET / with 401. Older hosts may answer 200
+# or 303. Readiness is the printed `/?token=` URL (same sequence as
+# boot-smoke.mjs and dev-lab-wsl.sh), not a bare 200.
 deadline=$(( $(date +%s) + 120 ))
-status=""
+listen_url=""
 while [ "$(date +%s)" -lt "$deadline" ]; do
   if ! kill -0 "$SERVER_PID" 2>/dev/null; then
     echo "[boot-smoke] dsh web exited early" >&2
     tail -40 "$LOG_DIR/boot-smoke.stderr.log" >&2
     exit 1
   fi
-  status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$PORT/" 2>/dev/null || true)"
-  if [ "$status" = "200" ]; then break; fi
-  sleep 3
+  listen_url="$(grep -h -o 'http://127\.0\.0\.1:[0-9]*/?token=[A-Za-z0-9._-]*' \
+    "$LOG_DIR/boot-smoke.stdout.log" "$LOG_DIR/boot-smoke.stderr.log" 2>/dev/null | tail -1 || true)"
+  if [ -n "$listen_url" ]; then break; fi
+  sleep 1
 done
 
-if [ "$status" != "200" ]; then
-  echo "[boot-smoke] web did not answer 200 within 120s (last=$status)" >&2
+if [ -z "$listen_url" ]; then
+  echo "[boot-smoke] web did not print a listening URL within 120s" >&2
   tail -40 "$LOG_DIR/boot-smoke.stderr.log" >&2
   exit 1
 fi
-echo "[boot-smoke] HTTP 200 on http://127.0.0.1:$PORT/"
+echo "[boot-smoke] listening (${listen_url%%\?*}?token=…)"
+
+# -- redeem the token, then probe as the browser session ---------------------
+jar="$LOG_DIR/boot-smoke.cookies"
+rm -f "$jar"
+redeem="$(curl -s -c "$jar" -o /dev/null -w '%{http_code}' --max-time 10 "$listen_url" || true)"
+echo "[boot-smoke] GET /?token=… -> HTTP $redeem"
+case "$redeem" in
+  200|303) ;;
+  *)
+    echo "[boot-smoke] token redeem failed (expected 303/200)" >&2
+    exit 1
+    ;;
+esac
+
+status="$(curl -s -b "$jar" -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:$PORT/" || true)"
+if [ "$status" != "200" ]; then
+  echo "[boot-smoke] GET / with session cookie -> HTTP $status (expected 200)" >&2
+  exit 1
+fi
+echo "[boot-smoke] GET / -> HTTP 200"
 
 # -- client bundle referenced by the served index -----------------------------
-if curl -s --max-time 3 "http://127.0.0.1:$PORT/" | grep -q 'dsh-workspace-enhancement/client\.js'; then
+if curl -s -b "$jar" --max-time 10 "http://127.0.0.1:$PORT/" | grep -q 'dsh-workspace-enhancement/client\.js'; then
   echo "[boot-smoke] index references plugin client bundle: True"
 else
   echo "[boot-smoke] index references plugin client bundle: False" >&2
   exit 1
 fi
 
-# -- /dsw RPC channel probe ---------------------------------------------------
-body='{"type":"client-request","rpcId":"boot-smoke-1","method":"connections.list","payload":{}}'
-rpc="$(curl -s --max-time 10 -X POST -H 'Content-Type: application/json' \
-  -d "$body" "http://127.0.0.1:$PORT/dsw/connections.list" || true)"
+# -- shared /api channel (ADR-0018). The method is the path below /api. ------
+body='{"type":"client-request","rpcId":"boot-smoke-1","method":"dsw/connections.list","payload":{}}'
+rpc="$(curl -s -b "$jar" --max-time 10 -X POST -H 'Content-Type: application/json' \
+  -d "$body" "http://127.0.0.1:$PORT/api/dsw/connections.list" || true)"
 if echo "$rpc" | grep -q '"ok":true'; then
-  echo "[boot-smoke] POST /dsw/connections.list -> ok=true"
+  echo "[boot-smoke] POST /api/dsw/connections.list -> ok=true"
 else
-  echo "[boot-smoke] POST /dsw/connections.list -> NOT ok: $rpc" >&2
+  echo "[boot-smoke] POST /api/dsw/connections.list -> NOT ok: $rpc" >&2
   exit 1
 fi
 
-echo "[boot-smoke] PASS (HTTP + client bundle + /dsw RPC channel)"
+echo "[boot-smoke] PASS (HTTP + client bundle + /api RPC channel)"
 exit 0

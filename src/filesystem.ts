@@ -26,7 +26,7 @@ import type {
 import { quoteShellArg } from './ssh-core.ts'
 import { fileContentVersion, statsVersionMtimeMs } from './fs-version.ts'
 import { applyHunks, DIFF_BASIS_MAX_BYTES, seamFsError } from './fs-patch.ts'
-import type { FsDeleteResult, FsMoveOptions, FsMoveResult, PatchHunk } from './fs-patch.ts'
+import type { FsDeleteResult, FsMoveOptions, FsMoveResult, FsWriteBytesOutcome, PatchHunk } from './fs-patch.ts'
 import { parseSshTargetKey, resolveSshCwd, resolveSshTargetKey, sshRoutePlaceholder, sshTargetKey } from './transport.ts'
 import type { SshTransport } from './transport.ts'
 import { CoreRoutingFileSystem } from './core-fs.ts'
@@ -372,6 +372,40 @@ export class SshFileSystemEngine {
     })
   }
 
+  /**
+   * Atomically create or replace one file from exact bytes. No decoding and
+   * no newline normalization: the bytes published are the bytes given,
+   * including NUL and non-UTF-8. Intent checks match the 0.3.0 local backend
+   * (`createIfAbsent` → `FS_NOT_OBSERVED`, a missing `replaceIfVersion` target
+   * → "file no longer exists", a mismatched version → `FS_STALE_VERSION`).
+   */
+  async writeBytes(
+    target: FsTarget,
+    data: Uint8Array,
+    expected?: FsWriteIntent,
+    signal?: AbortSignal,
+  ): Promise<FsWriteBytesOutcome> {
+    return this.withLock(String(target.targetKey), async () => {
+      const route = this.routeTarget(target)
+      const existing = await this.probe(route.path, target.displayPath, signal, route.transport)
+      if (existing !== undefined && !existing.isFile()) {
+        throw new FsError(`cannot write "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
+      }
+      if (expected?.kind === 'replaceIfVersion') {
+        if (existing === undefined) {
+          throw new FsError(`cannot write "${target.displayPath}": file no longer exists`, 'FS_STALE_VERSION')
+        }
+        if (entryVersion(existing, route.path) !== expected.version) {
+          throw new FsError(`cannot write "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION')
+        }
+      } else if (expected?.kind === 'createIfAbsent' && existing !== undefined) {
+        throw new FsError(`cannot overwrite existing "${target.displayPath}" without reading it first`, 'FS_NOT_OBSERVED')
+      }
+      const version = await this.writeAtomic(target, data, existing, expected?.kind === 'createIfAbsent', signal)
+      return { operation: existing === undefined ? 'create' : 'update', version }
+    })
+  }
+
   async editText(
     target: FsTarget,
     edit: FsEditRequest,
@@ -686,7 +720,7 @@ export class SshFileSystemEngine {
 
   private async writeAtomic(
     target: FsTarget,
-    content: string,
+    content: string | Uint8Array,
     existing: Stats | undefined,
     createIfAbsent: boolean,
     signal?: AbortSignal,
@@ -704,8 +738,11 @@ export class SshFileSystemEngine {
         sftp.mkdir(stagingDirectory, error => { if (error !== undefined) reject(error); else resolve() })
       })
       stagingCreated = true
+      // Text stays a string so ssh2 encodes UTF-8. Bytes go out as a Buffer:
+      // a UTF-8 round trip would replace 0xFF/0xFE/0x80 and drop the original.
+      const payload = typeof content === 'string' ? content : Buffer.from(content)
       await new Promise<void>((resolve, reject) => {
-        sftp.writeFile(temporary, content, error => { if (error !== undefined) reject(error); else resolve() })
+        sftp.writeFile(temporary, payload, error => { if (error !== undefined) reject(error); else resolve() })
       })
       assertNotAborted(signal, 'write')
       const mode = modeBits ?? (existing === undefined ? 0o600 : existing.mode & 0o777)
@@ -824,6 +861,21 @@ export class SshFileSystem extends FileSystem {
   constructor(ctx: Context) {
     super(ctx)
     this.engine = new SshFileSystemEngine(ctx)
+    // `writeBytes` is concrete on `FileSystem` from 0.3.0 (the default rejects)
+    // and absent before that. A class member needs `override` on 0.3.0
+    // (`noImplicitOverride`, TS4114) and must not have it on older families
+    // (TS4113). An own property shadows the rejecting default on both.
+    const self = this as unknown as {
+      writeBytes: (
+        target: FsTarget,
+        data: Uint8Array,
+        expected?: FsWriteIntent,
+        signal?: AbortSignal,
+        sandboxPolicy?: unknown,
+      ) => Promise<FsWriteBytesOutcome>
+    }
+    self.writeBytes = (target, data, expected, signal, sandboxPolicy) =>
+      this.routeWriteBytes(target, data, expected, signal, sandboxPolicy)
   }
 
   resolve(path: string, opts?: { cwd?: string; signal?: AbortSignal }): Promise<FsTarget> {
@@ -894,6 +946,25 @@ export class SshFileSystem extends FileSystem {
     return routed === undefined
       ? this.engine.writeText(target, content, expected, signal)
       : routed.writeText(target, content, expected, signal, sandboxPolicy)
+  }
+
+  /**
+   * Same fence as {@link writeText}: a confined session publishes through the
+   * remote component; danger stays on SFTP. Bytes are not re-encoded on either
+   * path. Installed as an own property (see the constructor) so this class
+   * compiles against hosts that do not declare `writeBytes`.
+   */
+  private async routeWriteBytes(
+    target: FsTarget,
+    data: Uint8Array,
+    expected: FsWriteIntent | undefined,
+    signal: AbortSignal | undefined,
+    sandboxPolicy: unknown,
+  ): Promise<FsWriteBytesOutcome> {
+    const routed = this.confinedWriter(sandboxPolicy)
+    return routed === undefined
+      ? this.engine.writeBytes(target, data, expected, signal)
+      : routed.writeBytes(target, data, expected, signal, sandboxPolicy)
   }
 
   async editText(

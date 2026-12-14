@@ -209,14 +209,15 @@ jobs:
         # → 404 → boot smoke died).
         # `tag:` resolves every host-shared package through a dist-tag; `family:`
         # pins them all to one exact version.
-        # The union peer pin claims FOUR families:
-        # `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1`.
-        # 0.2.2 rides the moving `next` tag. Host `latest` and `next` are both
-        # 0.2.2-rc.5 as of 2026-11-20 (`npm view`; seam `next` matches; alpha
-        # is still 0.2.2-alpha.3). `^0.2.2-rc.1` covers later prereleases of
-        # that same tuple, including 0.2.2-rc.5, and not 0.2.2-alpha.*.
+        # The union peer pin claims FIVE families:
+        # `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1`.
+        # 0.3.0 rides the moving `next` tag. Host `next` is 0.3.0-rc.1 and
+        # `latest` is 0.2.2-rc.5 as of 2026-12-13 (`npm view`). `alpha` is
+        # 0.3.0-alpha.1, which `^0.3.0-rc.1` does not include (`alpha` < `rc`).
+        # `^0.2.2-rc.1` still covers later prereleases of that tuple, including
+        # 0.2.2-rc.5, and not 0.2.2-alpha.*.
         # Families `next` no longer installs keep an exact channel:
-        # pinned-0.2.1-rc.1, pinned-0.2.0-rc.1, pinned-0.1.7-rc.2.
+        # pinned-0.2.2-rc.1, pinned-0.2.1-rc.1, pinned-0.2.0-rc.1, pinned-0.1.7-rc.2.
         # Those channels stay while peer still names the family (check.mjs
         # gate 6 greps upstream.yml and the channel must actually install it).
         # Retiring one means narrowing peer; that is an owner decision and is
@@ -234,6 +235,9 @@ jobs:
           - channel: alpha
             tag: alpha
             family: ''
+          - channel: pinned-0.2.2-rc.1
+            tag: ''
+            family: 0.2.2-rc.1
           - channel: pinned-0.2.1-rc.1
             tag: ''
             family: 0.2.1-rc.1
