@@ -155,6 +155,15 @@ export const MODEL_PROMPTS = {
   /** Probe failed, or the machine is not in the registry. */
   remoteComponentError: '- `{id}`: not in effect ({detail}).',
   /**
+   * UX-21: attached once per turn to a remote tool result when the machine
+   * still runs an accepted core older than the bundled artifact.
+   */
+  coreUpgradeReminder:
+    'Remote machine `{id}` is running dsh-core {found}; this plugin ships {expected}. The installed core is still compatible. Upgrade it with sw_connect, or from Settings (core.deploy).',
+  /** UX-21: same reminder when one call routed to several outdated machines. */
+  coreUpgradeReminderMany:
+    'These remote machines are running an older compatible dsh-core: {machines}. This plugin ships {expected}. Upgrade them with sw_connect, or from Settings (core.deploy).',
+  /**
    * Kept for older tests/callers; the session-sandbox sentence above now
    * covers the fence. Empty so a leftover inject is a no-op.
    */

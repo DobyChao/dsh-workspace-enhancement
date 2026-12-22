@@ -44,6 +44,7 @@ import { provisionRemoteCore } from './core-provision.ts'
 import type { CoreProvisionOutcome } from './core-provision.ts'
 import { coreStatusViaExec, deployCore } from './core-deploy.ts'
 import { CORE_ARTIFACT_VERSION, coreVersionAccepted, isKnownCoreBinary } from './core-protocol.ts'
+import { installCoreUpgradeReminder } from './core-upgrade-reminder.ts'
 import { sessionProjectionsOf, workingDirectoryOf } from './remote-policy.ts'
 import { registerWorkingDirectoryContext } from './working-directory-context.ts'
 import { useMachineToolOf } from './use-machine-tool.ts'
@@ -871,6 +872,8 @@ export function registerWorkspaceTools(
   // win32 bash is injected per remote-cwd session (not globally).
   // `sides`/`connections` are passed on so both tools can decide per session
   // (REQ-I6 ② prompt zero-injection + REQ-I11 server gate).
+  // UX-21: once per turn, a remote tool result names an outdated-but-compatible core.
+  installCoreUpgradeReminder(ctx)
   registerSwExec(ctx, registry, { sides, connections })
   // REQ-I16: scoped onto agent.ctx when the session cwd is a remote Linux
   // workspace. The session gate still applies at execute time.
