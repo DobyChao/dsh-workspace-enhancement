@@ -153,7 +153,8 @@ export function SideWorkspacesPanel(props: SideWorkspacesProps & { injected: Flo
   const [editing, setEditing] = useState('') // rootKey being label-edited
   const [editingLabel, setEditingLabel] = useState('')
   const cardRef = useRef<HTMLDivElement>(null)
-  const view = cockpitViewOf(useSessionCwd(props), machines, connected)
+  const cwd = useSessionCwd(props)
+  const view = cockpitViewOf(cwd, machines, connected)
 
   /**
    * Re-read every feed the cockpit renders: the side declarations, the machine
@@ -166,7 +167,7 @@ export function SideWorkspacesPanel(props: SideWorkspacesProps & { injected: Flo
     setBusy(true)
     if (!keepError) setError('')
     Promise.all([
-      injected.rpc('session.ws.list', { sessionId }),
+      injected.rpc('session.ws.list', { sessionId, ...(cwd !== undefined && cwd !== '' ? { cwd } : {}) }),
       injected.rpc('machines.list', {}),
       injected.rpc('session.conn.list', { sessionId }),
     ]).then(([listResult, machinesResult, connResult]) => {
@@ -185,7 +186,7 @@ export function SideWorkspacesPanel(props: SideWorkspacesProps & { injected: Flo
   useEffect(() => {
     refresh()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId])
+  }, [sessionId, cwd])
 
   /**
    * One「已连接的机器」toggle. The endpoint answers with the new set, but the panel

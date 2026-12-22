@@ -21,6 +21,18 @@ import { backdropDismissProps, bindOverlayWheelContainment, consumePathEditEscap
 import { browsePathDraft, clampSplitWidth, connectionEndpoint, connectionHoverTitle, readSplitWidth, SPLIT_DEFAULT, SPLIT_MAX, SPLIT_MIN, SPLIT_STEP, SPLIT_STORAGE_KEY } from './browse-path.ts'
 import { initialBrowseTarget } from './browse-target.ts'
 import {
+  addSourceFolder,
+  canConfirmMultiFolder,
+  emptyMultiFolderState,
+  extraFoldersOf,
+  primaryFolderOf,
+  removeSourceFolder,
+  setMultiFolderEnabled,
+  setPrimaryFolder,
+  sourceFolderOf,
+  type MultiFolderState,
+} from './multi-folder.ts'
+import {
   AlertIcon,
   CheckIcon,
   ChevronIcon,
@@ -299,6 +311,8 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
   const [deleteTarget, setDeleteTarget] = useState<ConnectionView | null>(null)
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [pathDraft, setPathDraft] = useState<string | null>(null)
+  const [multi, setMulti] = useState<MultiFolderState>(emptyMultiFolderState)
+  const [multiBusy, setMultiBusy] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     try {
       return readSplitWidth(globalThis.sessionStorage?.getItem(SPLIT_STORAGE_KEY))
@@ -420,8 +434,8 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
     handle.addEventListener('pointerup', onUp)
   }
 
-  const openRemotePath = async (): Promise<void> => {
-    if (mode.kind !== 'remote' || pane.path === null || openingRemote) return
+  const openRemotePath = async (id = mode.kind === 'remote' ? mode.id : '', posixPath = pane.path): Promise<void> => {
+    if (id === '' || posixPath === null || posixPath === '' || openingRemote) return
     setOpeningRemote(true)
     try {
       if (pickOnly || suppressSessionRoute) {
@@ -431,7 +445,7 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
         // the host normalizes it into the registry connection on attach.
         // pickOnly wins over suppressSessionRoute when both are present
         // (identical delivery at this boundary).
-        onPicked(`ssh://${mode.id}${pane.path}`)
+        onPicked(`ssh://${id}${posixPath}`)
         return
       }
       // The host mkdir's the session cwd locally, so hand it the local
@@ -440,7 +454,7 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
       // through the host's own pick flow: the session gets a workspaceId
       // (the web hero gates cwd-only sessions), and the placeholder routes
       // every bash/fs/terminal operation onto the remote host.
-      const routed = unwrap(await rpc('session.route', { id: mode.id, path: pane.path }), t('rpc.sessionRoute'))
+      const routed = unwrap(await rpc('session.route', { id, path: posixPath }), t('rpc.sessionRoute'))
       const cwd = isRecord(routed) && typeof routed.cwd === 'string' ? routed.cwd : ''
       if (cwd === '') throw new Error(t('flow.route.empty'))
       onPicked(cwd)
@@ -449,6 +463,46 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
     } finally {
       setOpeningRemote(false)
     }
+  }
+
+  /** Persist extra source folders, then hand the primary path to the host. */
+  const confirmMultiFolder = async (): Promise<void> => {
+    const primary = primaryFolderOf(multi)
+    if (primary === undefined || multiBusy) return
+    setMultiBusy(true)
+    try {
+      const extras = extraFoldersOf(multi)
+      if (extras.length > 0) {
+        unwrap(await rpc('workspace.sides.set', {
+          workspacePath: primary.path,
+          folders: extras.map(folder => ({
+            kind: folder.kind,
+            path: folder.path,
+            label: folder.label,
+          })),
+        }), t('rpc.workspaceSidesFolders'))
+      }
+      if (primary.kind === 'local') {
+        onPicked(primary.path)
+        return
+      }
+      const connectionId = primary.connectionId ?? ''
+      const prefix = `ssh://${connectionId}`
+      const posixPath = primary.path.startsWith(prefix) ? primary.path.slice(prefix.length) : ''
+      if (connectionId === '' || posixPath === '') throw new Error(t('flow.route.empty'))
+      await openRemotePath(connectionId, posixPath.startsWith('/') ? posixPath : `/${posixPath}`)
+    } catch (error) {
+      setPane(previous => ({ ...previous, error: error instanceof Error ? error.message : String(error) }))
+    } finally {
+      setMultiBusy(false)
+    }
+  }
+
+  const addCurrentFolder = (): void => {
+    if (pane.path === null) return
+    const folder = sourceFolderOf(mode, pane.path)
+    if (folder === null) return
+    setMulti(state => addSourceFolder(state, folder))
   }
 
   /**
@@ -543,6 +597,8 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
     setHostError(null)
     setConfirmTarget(null)
     setNativePicking(false)
+    setMulti(emptyMultiFolderState())
+    setMultiBusy(false)
     void refreshConfigHosts()
     // Snapshot of the requested starting machine (empty/absent id keeps the
     // default local-home browse). When it names a saved connection, open the
@@ -594,7 +650,13 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
     try {
       const result = unwrap(await rpc('local.pickNative'), t('rpc.pickNative'))
       const path = isRecord(result) && typeof result.path === 'string' ? result.path : ''
-      if (path !== '') onPicked(path)
+      if (path === '') return
+      if (multi.enabled && !pickOnly) {
+        const folder = sourceFolderOf({ kind: 'local' }, path)
+        if (folder !== null) setMulti(state => addSourceFolder(state, folder))
+        return
+      }
+      onPicked(path)
     } catch (error) {
       setPane(previous => ({ ...previous, error: error instanceof Error ? error.message : String(error) }))
     } finally {
@@ -765,9 +827,22 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
             <h3 className={styles.title}>{t('flow.title')}</h3>
             <p className={styles.subtitle}>{subtitle}</p>
           </div>
-          <button type="button" className={styles.iconButton} aria-label={t('flow.close.label')} onClick={onCancel}>
-            <CloseIcon />
-          </button>
+          <div className={styles.headerActions}>
+            {!pickOnly && (
+              <button
+                type="button"
+                className={cx(styles.toolButton, styles.toolButtonText, multi.enabled && styles.toolButtonOn)}
+                aria-pressed={multi.enabled}
+                title={t('flow.multi.toggle.title')}
+                onClick={() => { setMulti(state => setMultiFolderEnabled(state, !state.enabled)) }}
+              >
+                {t('flow.multi.toggle')}
+              </button>
+            )}
+            <button type="button" className={styles.iconButton} aria-label={t('flow.close.label')} onClick={onCancel}>
+              <CloseIcon />
+            </button>
+          </div>
         </header>
 
         <div className={styles.body}>
@@ -1250,8 +1325,69 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
           </div>
         </div>
 
+        {multi.enabled && !pickOnly && (
+          <div className={styles.folderTray} aria-label={t('flow.multi.list.label')}>
+            {multi.folders.length === 0 ? (
+              <p className={styles.folderTrayEmpty}>{t('flow.multi.empty')}</p>
+            ) : (
+              <ul className={styles.folderTrayList} role="list">
+                {multi.folders.map(folder => {
+                  const primary = folder.id === multi.primaryId
+                  return (
+                    <li key={folder.id} className={styles.folderTrayRow}>
+                      <FolderIcon className={styles.entryIcon} />
+                      <span className={styles.folderTrayLabel} title={folder.path}>{folder.label}</span>
+                      <span className={styles.folderTrayPath} title={folder.path}>{folder.path}</span>
+                      {primary ? (
+                        <span className={styles.folderTrayPrimary}>{t('flow.multi.primary')}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className={styles.folderTrayAction}
+                          onClick={() => { setMulti(state => setPrimaryFolder(state, folder.id)) }}
+                        >
+                          {t('flow.multi.setPrimary')}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={styles.iconButton}
+                        aria-label={t('flow.multi.remove', { label: folder.label })}
+                        onClick={() => { setMulti(state => removeSourceFolder(state, folder.id)) }}
+                      >
+                        <TrashIcon style={{ width: 14, height: 14 }} />
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+
         <footer className={styles.footer}>
           <button type="button" className={styles.button} disabled={busy} onClick={onCancel}>{t('flow.cancel')}</button>
+          {multi.enabled && !pickOnly ? (
+            <>
+              <button
+                type="button"
+                className={styles.button}
+                disabled={pane.listing === null || pane.loading || busy || pane.path === null}
+                onClick={addCurrentFolder}
+              >
+                {t('flow.footer.addFolder')}
+              </button>
+              <button
+                type="button"
+                className={cx(styles.button, styles.primary)}
+                disabled={!canConfirmMultiFolder(multi) || busy || openingRemote || multiBusy}
+                onClick={() => { void confirmMultiFolder() }}
+              >
+                {(openingRemote || multiBusy) && <SpinnerIcon className={styles.spin} />}
+                {openingRemote ? t('flow.footer.connecting') : t('flow.footer.createMulti')}
+              </button>
+            </>
+          ) : (
           <button
             type="button"
             className={cx(styles.button, styles.primary)}
@@ -1266,6 +1402,7 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
             {mode.kind === 'remote' && openingRemote && <SpinnerIcon className={styles.spin} />}
             {mode.kind === 'remote' ? (openingRemote ? t('flow.footer.connecting') : (pickOnly ? t('flow.footer.pick') : t('flow.footer.open'))) : t('flow.footer.select')}
           </button>
+          )}
         </footer>
       </div>
 

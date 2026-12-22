@@ -29,7 +29,7 @@ import { parseSshRoute } from './registry.ts'
 import { listRemoteFiles, listRemoteFilesViaCore, listRemoteLevel, listRemoteLevelViaCore, mkdirRemoteViaCore, remoteHome as sharedRemoteHome } from './listing.ts'
 import { SessionMachineConnections, normalizeMachineIds } from './session-connections.ts'
 import type { SessionSideWorkspaceStore, SideWorkspaceInput } from './session-workspaces.ts'
-import { normalizeSideRootKey, remoteSideRootKey } from './session-workspaces.ts'
+import { normalizeSideRootKey, normalizeWorkspaceKey, remoteSideRootKey } from './session-workspaces.ts'
 import type { SessionConnectionsFace } from './session-remote-context.ts'
 import { hostLocaleOf } from './locale/host.ts'
 import { channelRouteOf, isAlreadyRegistered } from './web-channel.ts'
@@ -226,6 +226,25 @@ function isSideWorkspaceAddPayload(value: unknown): value is SideWorkspaceInput 
   return true
 }
 
+/** REQ-I32 `workspace.sides.set` folder row. */
+function isWorkspaceSideFolder(value: unknown): value is SideWorkspaceInput {
+  if (!isRecord(value)) return false
+  if (value.kind !== 'local' && value.kind !== 'remote') return false
+  if (!isString(value.path) || value.path.trim() === '') return false
+  for (const key of ['id', 'label'] as const) {
+    if (value[key] !== undefined && !isString(value[key])) return false
+  }
+  return true
+}
+
+/** REQ-I32 `workspace.sides.set` payload: `{ workspacePath, folders }`. */
+function isWorkspaceSidesSetPayload(value: unknown): value is { workspacePath: string; folders: SideWorkspaceInput[] } {
+  if (!isRecord(value)) return false
+  if (!isString(value.workspacePath) || value.workspacePath.trim() === '') return false
+  if (!Array.isArray(value.folders)) return false
+  return value.folders.every(isWorkspaceSideFolder)
+}
+
 /** REQ-I11 `session.conn.*` payload: `{ sessionId, id }` (one machine). */
 function isSessionConnIdPayload(value: unknown): value is { sessionId: string; id: string } {
   return isRecord(value)
@@ -317,6 +336,7 @@ export const CHANNEL_ENDPOINTS = [
   'session.ws.add',
   'session.ws.update',
   'session.ws.remove',
+  'workspace.sides.set',
   'session.conn.list',
   'session.conn.connect',
   'session.conn.disconnect',
@@ -757,6 +777,12 @@ export function apply(ctx: Context, config: WebChannelConfig): void {
           if (!isString(input.sessionId) || input.sessionId.trim() === '') {
             throw new Error('bad-request: session.ws.list needs sessionId')
           }
+          // REQ-I32: the panel may open before the first prompt assembly. When
+          // the client names the session cwd, inherit workspace defaults first
+          // (no-op when the session already has explicit side directories).
+          if (isString(input.cwd) && input.cwd.trim() !== '') {
+            sides().inheritWorkspaceDefaults(input.sessionId, input.cwd)
+          }
           return { ok: true, value: { items: sides().listFor(input.sessionId) } }
         }
         case 'session.ws.add': {
@@ -807,6 +833,39 @@ export function apply(ctx: Context, config: WebChannelConfig): void {
             throw new Error('bad-request: session.ws.remove needs sessionId')
           }
           return { ok: true, value: { removed: sides().detach(input.sessionId, input.rootKey) } }
+        }
+        case 'workspace.sides.set': {
+          // REQ-I32: persist the extra source folders of a multi-folder
+          // workspace BEFORE the host `workspaces.create({ path })` runs.
+          // The primary path is the workspace key; extras become that
+          // workspace's default side directories and later sessions inherit
+          // them. Remote extras must name a registered machine, same as
+          // `session.ws.add`.
+          const input = requirePayload(payload, isWorkspaceSidesSetPayload, 'workspace.sides.set')
+          if (normalizeWorkspaceKey(input.workspacePath) === null) {
+            throw new Error(`dsw: ${t('rpc.workspacePathInvalid', { path: JSON.stringify(input.workspacePath) })}`)
+          }
+          const folders: SideWorkspaceInput[] = []
+          for (const folder of input.folders) {
+            let path = folder.path
+            if (folder.kind === 'remote') {
+              const rootKey = remoteSideRootKey(folder.path)
+              if (rootKey === null) {
+                throw new Error(`dsw: ${t('rpc.sideWsPathRemote', { path: JSON.stringify(folder.path) })}`)
+              }
+              requireRemoteMachine(rootKey)
+              path = rootKey
+            } else if (normalizeSideRootKey('local', folder.path) === null) {
+              throw new Error(`dsw: ${t('rpc.sideWsPathLocal', { path: JSON.stringify(folder.path) })}`)
+            }
+            folders.push({
+              ...(folder.id !== undefined ? { id: folder.id } : {}),
+              kind: folder.kind,
+              path,
+              ...(folder.label !== undefined ? { label: folder.label } : {}),
+            })
+          }
+          return { ok: true, value: { items: sides().setWorkspaceDefaults(input.workspacePath, folders) } }
         }
         case 'session.conn.list': {
           // REQ-I11: the session's CONNECTED machine ids — `{ items: string[] }`

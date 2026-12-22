@@ -9,12 +9,17 @@
  *
  * The core session model is 1 session → 1 immutable header cwd, so the
  * attachments and the routing index all live HERE: one state file
- * (`<dsh home>/dsw-session-workspaces.json`) with two maps —
+ * (`<dsh home>/dsw-session-workspaces.json`) with these maps —
  *
  * - `roots`: rootKey → record (rootKey = canonical key: a `resolve()`d local
  *   absolute path, or `ssh://<machineId>/<posix path>`); ONE record per root;
  * - `sessions`: sessionId → ordered rootKey list (the attachment account;
- *   display and prompt order, no core involvement).
+ *   display and prompt order, no core involvement);
+ * - `workspaces`: workspaceKey → ordered rootKey list of that workspace's
+ *   DEFAULT side directories (REQ-I32). A new session whose cwd names the
+ *   workspace inherits the list when it has no explicit attachments yet;
+ * - `seeded`: session ids that already went through inheritance (or an
+ *   explicit attach), so clearing every side root does not re-seed.
  *
  * Legacy state files that still carry `fs` / `exec` fields on root records
  * load cleanly: the two fields are ignored on read and dropped on the next
@@ -64,6 +69,10 @@ export interface SideWorkspaceInput {
 export interface SideWorkspacesFile {
   roots: Record<string, SideWorkspaceItem>
   sessions: Record<string, string[]>
+  /** REQ-I32: workspaceKey → default side-root keys. */
+  workspaces?: Record<string, string[]>
+  /** REQ-I32: session ids that already inherited (or explicitly attached). */
+  seeded?: string[]
 }
 
 /** Default state file path: `<dsh home>/dsw-session-workspaces.json`. */
@@ -158,6 +167,29 @@ function canonicalStoredKey(entry: string): string | null {
   if (entry.startsWith('ssh://')) return normalizeRemoteKey(entry)
   if (!isAbsolute(entry)) return null
   return canonicalLocalPath(entry)
+}
+
+/**
+ * REQ-I32: canonicalize a workspace primary path into the key that default
+ * side directories are stored under. Remote spellings (`ssh://<id>/<path>`
+ * and both placeholder trees) collapse onto the same `ssh://` root key a
+ * side-root attach would store; a local workspace uses the realpath-canonical
+ * absolute path. Returns null when the value cannot name a workspace.
+ */
+export function normalizeWorkspaceKey(path: string): string | null {
+  if (typeof path !== 'string' || path.trim() === '') return null
+  const value = path.trim()
+  const remote = remoteRouteFromCwd(value)
+  if (remote !== null) return normalizeRemoteKey(`ssh://${remote.connectionId}${remote.path}`)
+  if (value.startsWith('ssh://')) return normalizeRemoteKey(value)
+  if (!isAbsolute(value)) return null
+  return canonicalLocalPath(value)
+}
+
+/** Canonicalize one extra-folder spelling into a side-root key, or null. */
+export function normalizeDefaultSidePath(kind: SideWorkspaceKind, path: string): string | null {
+  if (kind === 'remote') return remoteSideRootKey(path) ?? normalizeSideRootKey('remote', path)
+  return normalizeSideRootKey('local', path)
 }
 
 /** The path separator a stored root key canonically uses. */
@@ -315,11 +347,31 @@ export function basenameLabel(kind: SideWorkspaceKind, path: string): string {
   return basename(path) || path
 }
 
+/** Re-canonicalize a stored rootKey list against the loaded roots map. */
+function canonicalRootKeyList(list: unknown, roots: ReadonlyMap<string, SideWorkspaceItem>): string[] {
+  if (!Array.isArray(list)) return []
+  const keys: string[] = []
+  for (const entry of list) {
+    if (typeof entry !== 'string') continue
+    const canonical = canonicalStoredKey(entry)
+    if (canonical === null || !roots.has(canonical) || keys.includes(canonical)) continue
+    keys.push(canonical)
+  }
+  return keys
+}
+
 /** Load the persisted file (missing → empty; corrupt → warn + empty). */
-export function loadSideWorkspaces(file: string, warn: (message: string) => void): { roots: Map<string, SideWorkspaceItem>; sessions: Map<string, string[]> } {
+export function loadSideWorkspaces(file: string, warn: (message: string) => void): {
+  roots: Map<string, SideWorkspaceItem>
+  sessions: Map<string, string[]>
+  workspaces: Map<string, string[]>
+  seeded: Set<string>
+} {
   const roots = new Map<string, SideWorkspaceItem>()
   const sessions = new Map<string, string[]>()
-  if (!existsSync(file)) return { roots, sessions }
+  const workspaces = new Map<string, string[]>()
+  const seeded = new Set<string>()
+  if (!existsSync(file)) return { roots, sessions, workspaces, seeded }
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<SideWorkspacesFile>
     if (typeof parsed.roots === 'object' && parsed.roots !== null) {
@@ -334,20 +386,28 @@ export function loadSideWorkspaces(file: string, warn: (message: string) => void
         // Re-canonicalize every reference exactly like the roots map was (a
         // hand-edited/old spelling must resolve onto the loaded record), and
         // drop emptied accounts so the next persist writes them back clean.
-        const keys: string[] = []
-        for (const entry of list) {
-          if (typeof entry !== 'string') continue
-          const canonical = canonicalStoredKey(entry)
-          if (canonical === null || !roots.has(canonical) || keys.includes(canonical)) continue
-          keys.push(canonical)
-        }
+        const keys = canonicalRootKeyList(list, roots)
         if (keys.length > 0) sessions.set(sessionId.trim(), keys)
+      }
+    }
+    if (typeof parsed.workspaces === 'object' && parsed.workspaces !== null) {
+      for (const [workspacePath, list] of Object.entries(parsed.workspaces)) {
+        const workspaceKey = normalizeWorkspaceKey(workspacePath)
+        if (workspaceKey === null) continue
+        const keys = canonicalRootKeyList(list, roots).filter(key => key !== workspaceKey)
+        if (keys.length > 0) workspaces.set(workspaceKey, keys)
+      }
+    }
+    if (Array.isArray(parsed.seeded)) {
+      for (const sessionId of parsed.seeded) {
+        if (typeof sessionId !== 'string' || sessionId.trim() === '') continue
+        seeded.add(sessionId.trim())
       }
     }
   } catch (error) {
     warn(`dsw: cannot read side-workspace state ${file}: ${error instanceof Error ? error.message : String(error)}`)
   }
-  return { roots, sessions }
+  return { roots, sessions, workspaces, seeded }
 }
 
 /** New stable side-workspace id (timestamp + random, like the temp machine ids). */
@@ -364,6 +424,8 @@ export class SessionSideWorkspaceStore extends Service {
   private readonly file: string
   private readonly roots = new Map<string, SideWorkspaceItem>()
   private readonly sessions = new Map<string, string[]>()
+  private readonly workspaces = new Map<string, string[]>()
+  private readonly seeded = new Set<string>()
 
   constructor(ctx: Context, opts?: { file?: string }) {
     super(ctx, 'sideWorkspaces')
@@ -371,6 +433,8 @@ export class SessionSideWorkspaceStore extends Service {
     const state = loadSideWorkspaces(this.file, message => this.ctx.logger.warn(message))
     for (const [key, item] of state.roots) this.roots.set(key, item)
     for (const [sessionId, keys] of state.sessions) this.sessions.set(sessionId, keys)
+    for (const [workspaceKey, keys] of state.workspaces) this.workspaces.set(workspaceKey, keys)
+    for (const sessionId of state.seeded) this.seeded.add(sessionId)
   }
 
   /** The physical state file (tests/displays). */
@@ -450,6 +514,7 @@ export class SessionSideWorkspaceStore extends Service {
     const list = (this.sessions.get(sid) ?? []).filter(key => key !== rootKey)
     list.push(rootKey)
     this.sessions.set(sid, list)
+    this.seeded.add(sid)
     void this.persist()
     return item
   }
@@ -464,10 +529,85 @@ export class SessionSideWorkspaceStore extends Service {
     // leave a dangling `"<id>": []` key behind in the state file.
     if (remaining.length === 0) this.sessions.delete(sid)
     else this.sessions.set(sid, remaining)
-    const stillReferenced = [...this.sessions.values()].some(keys => keys.includes(rootKey))
-    if (!stillReferenced) this.roots.delete(rootKey)
+    this.seeded.add(sid)
+    this.dropRootIfUnreferenced(rootKey)
     void this.persist()
     return true
+  }
+
+  /** REQ-I32: the default side directories of one workspace (canonical records). */
+  listWorkspaceDefaults(workspacePath: string): SideWorkspaceItem[] {
+    const workspaceKey = normalizeWorkspaceKey(workspacePath)
+    if (workspaceKey === null) return []
+    return this.itemsOf(this.workspaces.get(workspaceKey) ?? [])
+  }
+
+  /**
+   * REQ-I32: replace one workspace's default side directories. The primary
+   * folder itself is never stored as a side root. An empty list clears the
+   * workspace entry. Rejects with a `dsw:` error when the workspace path or
+   * any folder cannot name a root.
+   */
+  setWorkspaceDefaults(workspacePath: string, folders: readonly SideWorkspaceInput[]): SideWorkspaceItem[] {
+    const t = hostLocaleOf(this.ctx).t
+    const workspaceKey = normalizeWorkspaceKey(workspacePath)
+    if (workspaceKey === null) {
+      throw new Error(`dsw: ${t('rpc.workspacePathInvalid', { path: JSON.stringify(workspacePath) })}`)
+    }
+    const keys: string[] = []
+    for (const input of folders) {
+      if (input.kind !== 'local' && input.kind !== 'remote') {
+        throw new Error(`dsw: ${t('rpc.sideWsPathLocal', { path: JSON.stringify(input.path) })}`)
+      }
+      const rootKey = normalizeDefaultSidePath(input.kind, input.path)
+      if (rootKey === null) {
+        throw new Error(`dsw: ${t(input.kind === 'remote' ? 'rpc.sideWsPathRemote' : 'rpc.sideWsPathLocal', { path: JSON.stringify(input.path) })}`)
+      }
+      if (rootKey === workspaceKey || keys.includes(rootKey)) continue
+      const existing = this.roots.get(rootKey)
+      const parsed = sideRootKeyOf(rootKey)
+      const labelValue = (input.label ?? '').trim()
+      const requestedId = (input.id ?? '').trim()
+      const id = requestedId !== '' ? requestedId : allocateSideId()
+      const item: SideWorkspaceItem = existing !== undefined
+        ? {
+            ...existing,
+            ...(labelValue !== '' ? { label: labelValue } : {}),
+          }
+        : {
+            id,
+            kind: input.kind,
+            rootKey,
+            label: labelValue !== '' ? labelValue : (parsed !== null ? basenameLabel(input.kind, parsed.path) : id),
+          }
+      this.roots.set(rootKey, item)
+      keys.push(rootKey)
+    }
+    const previous = this.workspaces.get(workspaceKey) ?? []
+    if (keys.length === 0) this.workspaces.delete(workspaceKey)
+    else this.workspaces.set(workspaceKey, keys)
+    for (const rootKey of previous) this.dropRootIfUnreferenced(rootKey)
+    void this.persist()
+    return this.listWorkspaceDefaults(workspacePath)
+  }
+
+  /**
+   * REQ-I32: copy a workspace's default side directories into a session that
+   * has no explicit attachments yet. A session that already lists side roots
+   * is left untouched. After the first attempt the session is marked seeded,
+   * so detaching every inherited root does not bring the defaults back.
+   */
+  inheritWorkspaceDefaults(sessionId: string, workspacePath: string): SideWorkspaceItem[] {
+    const sid = sessionId.trim()
+    if (sid === '') return []
+    if ((this.sessions.get(sid) ?? []).length > 0) return this.listFor(sid)
+    if (this.seeded.has(sid)) return this.listFor(sid)
+    this.seeded.add(sid)
+    const workspaceKey = normalizeWorkspaceKey(workspacePath)
+    const defaults = workspaceKey === null ? [] : (this.workspaces.get(workspaceKey) ?? [])
+    if (defaults.length > 0) this.sessions.set(sid, [...defaults])
+    void this.persist()
+    return this.listFor(sid)
   }
 
   /** Update a root's presentation field (undefined keeps the value). */
@@ -488,17 +628,44 @@ export class SessionSideWorkspaceStore extends Service {
     for (const [key, item] of this.roots) roots[key] = item
     const sessions: Record<string, string[]> = {}
     for (const [sessionId, keys] of this.sessions) sessions[sessionId] = keys
+    const workspaces: Record<string, string[]> = {}
+    for (const [workspaceKey, keys] of this.workspaces) workspaces[workspaceKey] = keys
     try {
       mkdirSync(dirname(this.file), { recursive: true })
     } catch {
       // A read-only home must not crash the session; the write below surfaces it.
     }
     try {
-      writeFileSync(this.file, JSON.stringify({ roots, sessions }, null, 2) + '\n', 'utf8')
+      writeFileSync(this.file, JSON.stringify({
+        roots,
+        sessions,
+        workspaces,
+        seeded: [...this.seeded],
+      }, null, 2) + '\n', 'utf8')
     } catch (error) {
       // Honest surface: log the failure, keep the in-memory state authoritative.
       this.ctx.logger.warn(`dsw: cannot persist side-workspace state ${this.file}: ${error instanceof Error ? error.message : String(error)}`)
     }
+  }
+
+  /** Resolve an ordered rootKey list onto stored records. */
+  private itemsOf(keys: readonly string[]): SideWorkspaceItem[] {
+    const seen = new Set<string>()
+    const items: SideWorkspaceItem[] = []
+    for (const key of keys) {
+      const item = this.roots.get(key)
+      if (item === undefined || seen.has(key)) continue
+      seen.add(key)
+      items.push(item)
+    }
+    return items
+  }
+
+  /** Drop a root record when neither a session nor a workspace default names it. */
+  private dropRootIfUnreferenced(rootKey: string): void {
+    const sessionHolds = [...this.sessions.values()].some(keys => keys.includes(rootKey))
+    const workspaceHolds = [...this.workspaces.values()].some(keys => keys.includes(rootKey))
+    if (!sessionHolds && !workspaceHolds) this.roots.delete(rootKey)
   }
 }
 
