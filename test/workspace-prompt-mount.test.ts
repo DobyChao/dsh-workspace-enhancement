@@ -59,6 +59,11 @@ interface MountOptions {
   machines?: readonly RegistryMachine[]
   /** `listMachines` throws, so the file-route block must be omitted. */
   listMachinesThrows?: boolean
+  /** Official named-order lookups. Absent ⇒ registration uses numeric fallbacks. */
+  orders?: {
+    getSectionOrder?: (name: string) => number
+    getContextOrder?: (name: string) => number
+  }
 }
 
 /** Mount the whole workspace tool surface on a fake host context. */
@@ -93,6 +98,7 @@ function mount(options: MountOptions = {}): Mounted {
     systemPrompt: {
       section: (section: CapturedEntry) => { sections.push(section); return () => {} },
       context: (context: CapturedEntry) => { contexts.push(context); return () => {} },
+      ...(options.orders ?? {}),
     },
     effect: () => {},
   }
@@ -158,7 +164,46 @@ test('mount: sw_status and sw_connect are always registered (tools are not sessi
 test('mount: the volatile-state contribution is registered as dsw-session-workspace', () => {
   const mounted = mount()
   assert.deepEqual(mounted.contexts.map(context => context.name), ['dsw-session-workspace'])
-  assert.equal(mounted.contexts[0]?.order, 90)
+  // Fake host has no getContextOrder: REQ-I20 fallback is WORKING_DIRECTORY+1.
+  assert.equal(mounted.contexts[0]?.order, 101)
+})
+
+test('REQ-I20: mount without order getters uses the 0.3.0 fallbacks', () => {
+  const mounted = mount()
+  const swRemote = mounted.sections.find(section => section.name === 'sw-remote')
+  const swExec = mounted.sections.find(section => section.name === 'tool:sw-exec')
+  assert.equal(swRemote?.order, 990)
+  assert.equal(swExec?.order, 1020)
+  assert.equal(mounted.contexts[0]?.order, 101)
+  const bash = mounted.sections.find(section => section.name === 'tool:bash')
+  if (process.platform === 'win32') {
+    assert.equal(bash?.order, 1000)
+  } else {
+    // POSIX: official bash owns `tool:bash`; this plugin must not register it.
+    assert.equal(bash, undefined)
+  }
+})
+
+test('REQ-I20: mount with official getters follows TOOL_BASH / TOOL_PWSH / WORKING_DIRECTORY', () => {
+  const mounted = mount({
+    orders: {
+      getSectionOrder: (name: string) => {
+        if (name === 'TOOL_BASH') return 1000
+        if (name === 'TOOL_PWSH') return 1010
+        throw new Error(`unexpected section ${name}`)
+      },
+      getContextOrder: (name: string) => {
+        if (name === 'WORKING_DIRECTORY') return 100
+        throw new Error(`unexpected context ${name}`)
+      },
+    },
+  })
+  assert.equal(mounted.sections.find(section => section.name === 'sw-remote')?.order, 990)
+  assert.equal(mounted.sections.find(section => section.name === 'tool:sw-exec')?.order, 1020)
+  assert.equal(mounted.contexts[0]?.order, 101)
+  const bash = mounted.sections.find(section => section.name === 'tool:bash')
+  if (process.platform === 'win32') assert.equal(bash?.order, 1000)
+  else assert.equal(bash, undefined)
 })
 
 test('mount: a LOCAL session with a registered machine sees the file route, and no stable section', () => {
@@ -306,9 +351,10 @@ test('mount: a remote session lists other registered machines for the ssh:// fil
   assert.ok(context.includes('do not prefix it with `ssh://`'), context)
   const registered = context.slice(context.indexOf('**Registered machines**:'))
   assert.ok(registered.startsWith('**Registered machines**:'), context)
-  assert.ok(registered.includes('- `c2` — u@10.0.0.6'), registered)
-  assert.ok(!registered.includes('`c1`'), registered)
-  assert.ok(registered.includes('`ssh://<id>/<absolute posix path>`'), registered)
+  const registeredBlock = registered.split('**Remote component')[0] ?? registered
+  assert.ok(registeredBlock.includes('- `c2` — u@10.0.0.6'), registeredBlock)
+  assert.ok(!registeredBlock.includes('`c1`'), registeredBlock)
+  assert.ok(registeredBlock.includes('`ssh://<id>/<absolute posix path>`'), registeredBlock)
   const sections = injectedTexts(mounted.sections, remote).join('\n')
   assert.ok(!sections.includes('Registered machines'))
   assert.ok(!sections.includes('ssh://<id>/'))

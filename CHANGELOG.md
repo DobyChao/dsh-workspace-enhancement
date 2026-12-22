@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### 变更
+
+- **系统提示段对齐官方 order（`REQ-I20`）**：`sw-remote` 改到 `TOOL_BASH - 10`（990），win32 `tool:bash` 改到 `TOOL_BASH`（1000），`tool:sw-exec` 改到 `TOOL_PWSH + 10`（1020），运行时上下文 `dsw-session-workspace` 改到 `WORKING_DIRECTORY + 1`（101）。优先读宿主 `getSectionOrder` / `getContextOrder`；缺方法或非有限返回时用上述数字。POSIX 仍不注册 `tool:bash`，避免与官方段同名冲突。当前目录那一行略收紧，远端路径、占位路径和工具用法仍在。
+
 ## [0.3.0](https://github.com/DobyChao/dsh-workspace-enhancement) (2026-12-14)
 
 0.2.11 之后合入 master、随本版发布。插件 `0.3.0`，远程组件仍是 `0.2.9`（本版不改 Go 源码、不改版本门、不改 `compatHashes`、不重部署）。peer 在 #113 追加 `^0.3.0-rc.1`，旧范围保留。
