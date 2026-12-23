@@ -192,72 +192,113 @@ function addRouteId(ids: Set<string>, value: string): void {
   if (route !== null) ids.add(route.connectionId)
 }
 
-function walkArguments(value: unknown, ids: Set<string>, key?: string): void {
+function argRecord(args: unknown): Record<string, unknown> | undefined {
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) return undefined
+  return args as Record<string, unknown>
+}
+
+function stringArg(args: unknown, key: string): string | undefined {
+  const value = argRecord(args)?.[key]
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed === '' ? undefined : trimmed
+}
+
+function walkRouteStrings(value: unknown, ids: Set<string>): void {
   if (typeof value === 'string') {
     addRouteId(ids, value)
-    if (key === 'server' && value !== '' && value !== 'local') ids.add(value)
-    if (key === 'machine' && value !== '' && value !== 'local') ids.add(value)
     return
   }
   if (Array.isArray(value)) {
-    if (key === 'machines') {
-      for (const entry of value) {
-        if (typeof entry === 'string' && entry !== '' && entry !== 'local') ids.add(entry)
-      }
-    }
-    for (const entry of value) walkArguments(entry, ids)
+    for (const entry of value) walkRouteStrings(entry, ids)
     return
   }
   if (value === null || typeof value !== 'object') return
-  for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
-    walkArguments(child, ids, childKey)
+  for (const child of Object.values(value as Record<string, unknown>)) {
+    walkRouteStrings(child, ids)
   }
 }
 
+function pathRouteIds(args: unknown): string[] {
+  const rec = argRecord(args)
+  if (rec === undefined) return []
+  const ids = new Set<string>()
+  for (const key of PATH_KEYS) {
+    const value = rec[key]
+    if (typeof value === 'string') addRouteId(ids, value)
+  }
+  return [...ids]
+}
+
 function hasPathLikeArgument(args: unknown): boolean {
-  if (args === null || typeof args !== 'object' || Array.isArray(args)) return false
-  return Object.keys(args as Record<string, unknown>).some(key => PATH_KEYS.has(key))
+  const rec = argRecord(args)
+  if (rec === undefined) return false
+  return Object.keys(rec).some(key => PATH_KEYS.has(key))
+}
+
+function uniqueIds(ids: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const id of ids) {
+    if (id === '' || id === 'local' || seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+  }
+  return out
 }
 
 /**
- * Machine ids this tool call routes to. Local calls return an empty list.
- *
- * A remote session cwd routes cwd-bound file/search/command tools, and any
- * tool that names a path, to that session machine. Explicit `ssh://` /
- * placeholder paths, `sw_exec.server`, `sw_connect.machines`, and
- * `sw_use_machine.machine` name their own machines. `sw_exec` with
- * `server: "local"` stays local.
+ * Machine ids this tool call actually routes to. Local calls return an empty
+ * list. An explicit server, machine, or `ssh://` path is the whole decision;
+ * the session cwd is used only when the tool has no other target.
  */
 export function remoteMachineIdsOfToolCall(input: {
   name: string
   arguments: unknown
   sessionCwd?: string | undefined
 }): string[] {
-  const ids = new Set<string>()
   const args = input.arguments
-  walkArguments(args, ids)
+  const sessionRoute = remoteRouteFromCwd(input.sessionCwd)
 
   if (input.name === 'sw_exec') {
-    const server = args !== null && typeof args === 'object' && !Array.isArray(args)
-      ? (args as { server?: unknown }).server
-      : undefined
-    if (server === 'local') {
-      ids.delete('local')
-      return [...ids]
-    }
+    const server = stringArg(args, 'server')
+    if (server === 'local') return []
+    const workdir = stringArg(args, 'workdir')
+    const workdirRoute = workdir === undefined ? null : remoteRouteFromCwd(workdir)
+    // `resolveSwExecCwd`: an `ssh://` workdir names its own machine.
+    if (workdirRoute !== null) return [workdirRoute.connectionId]
+    if (server !== undefined) return [server]
+    return sessionRoute === null ? [] : [sessionRoute.connectionId]
   }
 
-  const sessionRoute = remoteRouteFromCwd(input.sessionCwd)
-  if (sessionRoute !== null) {
-    const cwdRouted = CWD_ROUTED_TOOLS.has(input.name) || hasPathLikeArgument(args)
-    if (cwdRouted) ids.add(sessionRoute.connectionId)
-    if (input.name === 'sw_exec' || input.name === 'bash' || input.name === 'sw_status') {
-      ids.add(sessionRoute.connectionId)
-    }
+  if (input.name === 'sw_connect') {
+    const machines = argRecord(args)?.machines
+    if (!Array.isArray(machines)) return []
+    return uniqueIds(machines.filter((entry): entry is string => typeof entry === 'string'))
   }
 
-  ids.delete('local')
-  return [...ids]
+  if (input.name === 'sw_use_machine') {
+    const machine = stringArg(args, 'machine')
+    return machine === undefined || machine === 'local' ? [] : [machine]
+  }
+
+  // bash / sw_status stay on the session machine; another server is a refusal
+  // or a different tool, not a second target of this call.
+  if (input.name === 'bash' || input.name === 'sw_status') {
+    return sessionRoute === null ? [] : [sessionRoute.connectionId]
+  }
+
+  // Mixed fs: a machine-bearing path binds to ITS machine; cwd only selects
+  // the world for machine-less paths.
+  const pathIds = pathRouteIds(args)
+  if (pathIds.length > 0) return uniqueIds(pathIds)
+
+  const cwdBound = CWD_ROUTED_TOOLS.has(input.name) || hasPathLikeArgument(args)
+  if (cwdBound && sessionRoute !== null) return [sessionRoute.connectionId]
+
+  const walked = new Set<string>()
+  walkRouteStrings(args, walked)
+  return uniqueIds([...walked])
 }
 
 /** Known core version for one machine, or `undefined` when none is known. */

@@ -69,6 +69,24 @@ test('UX-21: remote routing covers cwd tools, ssh:// paths, and sw_* targets', (
   )
   assert.deepEqual(
     remoteMachineIdsOfToolCall({
+      name: 'sw_exec',
+      arguments: { server: 'target', command: 'pwd' },
+      sessionCwd: 'ssh://cwd/proj',
+    }),
+    ['target'],
+    'an explicit sw_exec server is the whole target; the session cwd is not also collected',
+  )
+  assert.deepEqual(
+    remoteMachineIdsOfToolCall({
+      name: 'read',
+      arguments: { path: 'ssh://c3/var/log/syslog' },
+      sessionCwd: 'ssh://c1/proj',
+    }),
+    ['c3'],
+    'a machine-bearing file path binds to its own machine',
+  )
+  assert.deepEqual(
+    remoteMachineIdsOfToolCall({
       name: 'read',
       arguments: { path: 'ssh://c3/var/log/syslog' },
       sessionCwd: '/tmp/local',
@@ -151,6 +169,53 @@ test('UX-21: up-to-date, missing, and rejected cores never remind', async () => 
   assert.deepEqual(await call(SHIPPED), [])
   assert.deepEqual(await call(undefined), [])
   assert.deepEqual(await call('0.1.9'), [])
+})
+
+test('UX-21: sw_exec to a current server does not spend the turn reminder owed to the outdated cwd', async () => {
+  const gate = new TurnReminderGate()
+  const lookup = async (id: string) => (id === 'cwd' ? OLDER_PATCH : SHIPPED)
+  const session = {
+    sessionCwd: 'ssh://cwd/proj',
+    sessionId: 's-cross',
+    lookupVersion: lookup,
+    gate,
+    shipped: SHIPPED,
+    turn: 1,
+  }
+  assert.deepEqual(
+    remoteMachineIdsOfToolCall({
+      name: 'sw_exec',
+      arguments: { server: 'target', command: 'pwd' },
+      sessionCwd: session.sessionCwd,
+    }),
+    ['target'],
+  )
+  const cross = await outdatedCoresForToolCall({
+    ...session,
+    name: 'sw_exec',
+    arguments: { server: 'target', command: 'pwd' },
+  })
+  assert.deepEqual(cross, [], 'the current explicit server must not inherit the cwd reminder')
+  const cwdRead = await outdatedCoresForToolCall({
+    ...session,
+    name: 'read',
+    arguments: { path: 'README.md' },
+  })
+  assert.deepEqual(cwdRead, [{ id: 'cwd', found: OLDER_PATCH }])
+})
+
+test('UX-21: sw_exec to an outdated server reminds even when the session cwd is current', async () => {
+  const facts = await outdatedCoresForToolCall({
+    name: 'sw_exec',
+    arguments: { server: 'target', command: 'pwd' },
+    sessionCwd: 'ssh://cwd/proj',
+    sessionId: 's-reverse',
+    turn: 1,
+    lookupVersion: async (id: string) => (id === 'target' ? OLDER_PATCH : SHIPPED),
+    gate: new TurnReminderGate(),
+    shipped: SHIPPED,
+  })
+  assert.deepEqual(facts, [{ id: 'target', found: OLDER_PATCH }])
 })
 
 test('UX-21: local tool calls never remind even when a machine core is outdated', async () => {
