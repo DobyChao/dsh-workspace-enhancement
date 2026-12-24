@@ -205,6 +205,19 @@ export function apply(ctx: Context): void {
       if (connection === undefined) return Promise.resolve(rpcError())
       return connection.rpc.call(API_CHANNEL, channelEndpointOf(endpoint), payload ?? {}, signal)
     },
+    listSessionIds: () => {
+      const sessions = ctx.get('sessions') as unknown as { list?: ClientSnapshot<{ byId: Record<string, SessionRowLike> }> } | undefined
+      const state = sessions?.list?.getSnapshot()
+      return state === undefined ? [] : Object.keys(state.byId)
+    },
+    sessionCwd: (sessionId: string) => {
+      const sessions = ctx.get('sessions') as unknown as { list?: ClientSnapshot<{ byId: Record<string, SessionRowLike> }> } | undefined
+      return sessions?.list?.getSnapshot().byId[sessionId]?.cwd
+    },
+    subscribeSessions: (fn: () => void) => {
+      const sessions = ctx.get('sessions') as unknown as { list?: ClientSnapshot<{ byId: Record<string, SessionRowLike> }> } | undefined
+      return sessions?.list?.subscribe(fn) ?? (() => {})
+    },
   })
   ctx.slots.inject('conversation.hero.workspace.directoryFlow', () =>
     ctx.slots.inject('sidebar.workspaces.directoryFlow', function* () {

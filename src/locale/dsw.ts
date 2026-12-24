@@ -110,6 +110,7 @@ export const zh = {
   'flow.multi.remove': '移除 {label}',
   'flow.multi.empty': '浏览目录后点「加入源文件夹」。第一项默认是主文件夹，可再改。',
   'flow.multi.needFolder': '请先加入至少一个源文件夹',
+  'flow.create.noSession': '工作区未能创建，源文件夹未保存',
   'flow.mkdir.location': '位置：',
   'flow.mkdir.placeholder': '未命名文件夹',
   'flow.mkdir.create': '创建',

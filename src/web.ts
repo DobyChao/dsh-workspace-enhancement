@@ -245,6 +245,20 @@ function isWorkspaceSidesSetPayload(value: unknown): value is { workspacePath: s
   return value.folders.every(isWorkspaceSideFolder)
 }
 
+/** REQ-I32 `workspace.sides.stage` payload: set payload plus `operationId`. */
+function isWorkspaceSidesStagePayload(value: unknown): value is { workspacePath: string; folders: SideWorkspaceInput[]; operationId: string } {
+  if (!isRecord(value) || !isString(value.operationId) || value.operationId.trim() === '') return false
+  return isWorkspaceSidesSetPayload(value)
+}
+
+/** REQ-I32 operation-id payload: `{ operationId, sessionId? }`. */
+function isWorkspaceSidesOperationPayload(value: unknown): value is { operationId: string; sessionId?: string } {
+  if (!isRecord(value)) return false
+  if (!isString(value.operationId) || value.operationId.trim() === '') return false
+  if (value.sessionId !== undefined && (!isString(value.sessionId) || value.sessionId.trim() === '')) return false
+  return true
+}
+
 /** REQ-I11 `session.conn.*` payload: `{ sessionId, id }` (one machine). */
 function isSessionConnIdPayload(value: unknown): value is { sessionId: string; id: string } {
   return isRecord(value)
@@ -339,6 +353,7 @@ export const CHANNEL_ENDPOINTS = [
   'workspace.sides.set',
   'workspace.sides.stage',
   'workspace.sides.abort',
+  'workspace.sides.commit',
   'session.conn.list',
   'session.conn.connect',
   'session.conn.disconnect',
@@ -874,18 +889,19 @@ export function apply(ctx: Context, config: WebChannelConfig): void {
           // REQ-I32: stage extras without replacing live defaults. The first
           // new session commits the staged list; a failed create leaves the
           // previous workspace defaults in place.
-          const input = requirePayload(payload, isWorkspaceSidesSetPayload, 'workspace.sides.stage')
+          const input = requirePayload(payload, isWorkspaceSidesStagePayload, 'workspace.sides.stage')
           if (normalizeWorkspaceKey(input.workspacePath) === null) {
             throw new Error(`dsw: ${t('rpc.workspacePathInvalid', { path: JSON.stringify(input.workspacePath) })}`)
           }
-          return { ok: true, value: { items: sides().stageWorkspaceDefaults(input.workspacePath, normalizeWorkspaceSideFolders(input.folders)) } }
+          return { ok: true, value: { items: sides().stageWorkspaceDefaults(input.workspacePath, normalizeWorkspaceSideFolders(input.folders), input.operationId) } }
         }
         case 'workspace.sides.abort': {
-          const input = requirePayload(payload, isRecord, 'workspace.sides.abort')
-          if (!isString(input.workspacePath) || input.workspacePath.trim() === '') {
-            throw new Error('bad-request: workspace.sides.abort needs workspacePath')
-          }
-          return { ok: true, value: { aborted: sides().abortStagedWorkspaceDefaults(input.workspacePath) } }
+          const input = requirePayload(payload, isWorkspaceSidesOperationPayload, 'workspace.sides.abort')
+          return { ok: true, value: { aborted: sides().abortStagedWorkspaceDefaults(input.operationId) } }
+        }
+        case 'workspace.sides.commit': {
+          const input = requirePayload(payload, isWorkspaceSidesOperationPayload, 'workspace.sides.commit')
+          return { ok: true, value: { items: sides().commitStagedWorkspaceDefaults(input.operationId, input.sessionId) } }
         }
         case 'session.conn.list': {
           // REQ-I11: the session's CONNECTED machine ids — `{ items: string[] }`

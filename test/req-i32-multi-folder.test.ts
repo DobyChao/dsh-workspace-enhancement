@@ -172,7 +172,7 @@ test('REQ-I32: picker multi-folder state adds, dedupes, re-primaries, and lists 
   assert.equal(canConfirmMultiFolder(state), false)
 })
 
-test('REQ-I32: staging defaults does not replace the live list until a new session inherits', () => {
+test('REQ-I32: staging defaults does not replace the live list; inherit never commits pending', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
   const store = storeAt(dir)
   const primary = localKey(dir, 'primary')
@@ -180,25 +180,46 @@ test('REQ-I32: staging defaults does not replace the live list until a new sessi
   const newExtra = localKey(dir, 'new-extra')
   store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
 
-  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }])
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }], 'op-1')
   assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
 
-  const inherited = store.inheritWorkspaceDefaults('sess-commit', primary)
-  assert.deepEqual(inherited.map(item => item.id), ['sw-new'])
+  const inherited = store.inheritWorkspaceDefaults('sess-unrelated', primary)
+  assert.deepEqual(inherited.map(item => item.id), ['sw-old'])
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
+
+  store.commitStagedWorkspaceDefaults('op-1', 'sess-created')
   assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-new'])
+  assert.deepEqual(store.listFor('sess-created').map(item => item.id), ['sw-new'])
+  assert.deepEqual(store.inheritWorkspaceDefaults('sess-after-commit', primary).map(item => item.id), ['sw-new'])
 })
 
-test('REQ-I32: aborting a staged list keeps the previous live defaults', () => {
+test('REQ-I32: aborting one staged operation keeps the previous live defaults', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
   const store = storeAt(dir)
   const primary = localKey(dir, 'primary')
   const oldExtra = localKey(dir, 'old-extra')
   const newExtra = localKey(dir, 'new-extra')
   store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
-  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }])
-  assert.equal(store.abortStagedWorkspaceDefaults(primary), true)
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }], 'op-1')
+  assert.equal(store.abortStagedWorkspaceDefaults('op-1'), true)
   assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
   assert.deepEqual(store.inheritWorkspaceDefaults('sess-after-abort', primary).map(item => item.id), ['sw-old'])
+})
+
+test('REQ-I32: two staged creates do not abort or commit each other', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const store = storeAt(dir)
+  const primary = localKey(dir, 'primary')
+  const oldExtra = localKey(dir, 'old-extra')
+  const extraA = localKey(dir, 'extra-a')
+  const extraB = localKey(dir, 'extra-b')
+  store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-a', kind: 'local', path: extraA }], 'op-a')
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-b', kind: 'local', path: extraB }], 'op-b')
+  assert.equal(store.abortStagedWorkspaceDefaults('op-a'), true)
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
+  store.commitStagedWorkspaceDefaults('op-b', 'sess-b')
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-b'])
 })
 
 test('REQ-I32: a stale staged list is dropped and does not replace live defaults', () => {
@@ -213,8 +234,10 @@ test('REQ-I32: a stale staged list is dropped and does not replace live defaults
   const oldExtra = localKey(dir, 'old-extra')
   const newExtra = localKey(dir, 'new-extra')
   store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
-  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }])
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }], 'op-stale')
   now = 1_000 + 51
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }], 'op-fresh')
+  assert.equal(store.abortStagedWorkspaceDefaults('op-stale'), false)
   assert.deepEqual(store.inheritWorkspaceDefaults('sess-stale', primary).map(item => item.id), ['sw-old'])
   assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
 })
@@ -235,7 +258,11 @@ test('REQ-I32: confirm routes the remote primary before staging, and a route fai
       },
       stageDefaults: async () => { calls.push('stage') },
       abortDefaults: async () => { calls.push('abort') },
+      commitDefaults: async () => { calls.push('commit') },
       pick: () => { calls.push('pick') },
+      listSessionIds: () => [],
+      waitForCreatedSession: async () => { calls.push('wait'); return 'sess-1' },
+      allocateOperationId: () => 'op-1',
     }),
     /placeholder mkdir failed/,
   )
@@ -255,17 +282,74 @@ test('REQ-I32: a successful confirm stages extras then picks the routed cwd', as
       calls.push(`route:${id}:${posixPath}`)
       return '/dsh/dsw-routes/c1/srv/work'
     },
-    stageDefaults: async (workspacePath, extras) => {
-      calls.push(`stage:${workspacePath}:${extras.map(folder => folder.path).join(',')}`)
+    stageDefaults: async (workspacePath, extras, operationId) => {
+      calls.push(`stage:${operationId}:${workspacePath}:${extras.map(folder => folder.path).join(',')}`)
     },
     abortDefaults: async () => { calls.push('abort') },
+    commitDefaults: async (operationId, sessionId) => { calls.push(`commit:${operationId}:${sessionId}`) },
     pick: (path) => { calls.push(`pick:${path}`) },
+    listSessionIds: () => ['old-sess'],
+    waitForCreatedSession: async (pickedPath, previous) => {
+      calls.push(`wait:${pickedPath}:${previous.join(',')}`)
+      return 'sess-new'
+    },
+    allocateOperationId: () => 'op-1',
   })
   assert.deepEqual(calls, [
     'route:c1:/srv/work',
-    'stage:ssh://c1/srv/work:/tmp/new-extra',
+    'stage:op-1:ssh://c1/srv/work:/tmp/new-extra',
     'pick:/dsh/dsw-routes/c1/srv/work',
+    'wait:/dsh/dsw-routes/c1/srv/work:old-sess',
+    'commit:op-1:sess-new',
   ])
+})
+
+test('REQ-I32: host create failure after staging aborts that operation and does not commit', async () => {
+  const primary: SourceFolder = {
+    id: 'p', kind: 'local', path: '/tmp/primary', label: 'primary',
+  }
+  const extra: SourceFolder = {
+    id: 'e', kind: 'local', path: '/tmp/new-extra', label: 'new-extra',
+  }
+  const calls: string[] = []
+  await assert.rejects(
+    () => deliverMultiFolderWorkspace(primary, [extra], {
+      routeRemote: async () => '',
+      stageDefaults: async (_path, _extras, operationId) => { calls.push(`stage:${operationId}`) },
+      abortDefaults: async (operationId) => { calls.push(`abort:${operationId}`) },
+      commitDefaults: async () => { calls.push('commit') },
+      pick: () => { calls.push('pick') },
+      listSessionIds: () => [],
+      waitForCreatedSession: async () => { calls.push('wait'); return null },
+      allocateOperationId: () => 'op-fail',
+    }),
+    /did not open a session/,
+  )
+  assert.deepEqual(calls, ['stage:op-fail', 'pick', 'wait', 'abort:op-fail'])
+})
+
+test('REQ-I32: a throwing pick aborts the staged operation', async () => {
+  const primary: SourceFolder = {
+    id: 'p', kind: 'local', path: '/tmp/primary', label: 'primary',
+  }
+  const extra: SourceFolder = {
+    id: 'e', kind: 'local', path: '/tmp/new-extra', label: 'new-extra',
+  }
+  const calls: string[] = []
+  await assert.rejects(
+    () => deliverMultiFolderWorkspace(primary, [extra], {
+      routeRemote: async () => '',
+      stageDefaults: async (_path, _extras, operationId) => { calls.push(`stage:${operationId}`) },
+      abortDefaults: async (operationId) => { calls.push(`abort:${operationId}`) },
+      commitDefaults: async () => { calls.push('commit') },
+      pick: () => { throw new Error('createWorkspace failed') },
+      listSessionIds: () => [],
+      waitForCreatedSession: async () => { calls.push('wait'); return 'sess-1' },
+      allocateOperationId: () => 'op-throw',
+    }),
+    /createWorkspace failed/,
+  )
+  assert.deepEqual(calls, ['stage:op-throw', 'abort:op-throw'])
 })
 
 test('REQ-I32: inherit after a staged confirm does not overwrite a session that already has sides', () => {
@@ -277,7 +361,7 @@ test('REQ-I32: inherit after a staged confirm does not overwrite a session that 
   const explicit = localKey(dir, 'explicit')
   store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
   store.attach('sess-explicit', { id: 'sw-explicit', kind: 'local', path: explicit })
-  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }])
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }], 'op-explicit')
   assert.deepEqual(store.inheritWorkspaceDefaults('sess-explicit', primary).map(item => item.id), ['sw-explicit'])
   assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
 })

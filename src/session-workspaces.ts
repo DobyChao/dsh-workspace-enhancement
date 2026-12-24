@@ -18,9 +18,9 @@
  * - `workspaces`: workspaceKey → ordered rootKey list of that workspace's
  *   DEFAULT side directories (REQ-I32). A new session whose cwd names the
  *   workspace inherits the list when it has no explicit attachments yet;
- * - `pendingWorkspaces`: staged defaults that are not live yet. The picker
- *   writes these before `onPicked`; the first new session commits them.
- *   A failed create leaves the live `workspaces` map untouched;
+ * - `pendingOperations`: staged defaults keyed by create-operation id. Inherit
+ *   never commits these. The picker commits one operation only after that
+ *   create produces a session, and abort drops only that operation;
  * - `seeded`: session ids that already went through inheritance (or an
  *   explicit attach), so clearing every side root does not re-seed.
  *
@@ -74,17 +74,18 @@ export interface SideWorkspacesFile {
   sessions: Record<string, string[]>
   /** REQ-I32: workspaceKey → default side-root keys. */
   workspaces?: Record<string, string[]>
-  /** REQ-I32: staged defaults waiting for the first successful session. */
-  pendingWorkspaces?: Record<string, { keys: string[]; stagedAt: number }>
+  /** REQ-I32: staged defaults keyed by create-operation id. */
+  pendingOperations?: Record<string, PendingWorkspaceDefaults>
   /** REQ-I32: session ids that already inherited (or explicitly attached). */
   seeded?: string[]
 }
 
-/** How long a staged default list stays eligible to commit (REQ-I32). */
+/** How long an abandoned staged operation is kept before leak cleanup (REQ-I32). */
 export const WORKSPACE_DEFAULTS_PENDING_TTL_MS = 120_000
 
-/** One staged workspace-default record. */
+/** One staged create operation. Inherit never commits this record. */
 export interface PendingWorkspaceDefaults {
+  workspaceKey: string
   keys: string[]
   stagedAt: number
 }
@@ -379,15 +380,15 @@ export function loadSideWorkspaces(file: string, warn: (message: string) => void
   roots: Map<string, SideWorkspaceItem>
   sessions: Map<string, string[]>
   workspaces: Map<string, string[]>
-  pendingWorkspaces: Map<string, PendingWorkspaceDefaults>
+  pendingOperations: Map<string, PendingWorkspaceDefaults>
   seeded: Set<string>
 } {
   const roots = new Map<string, SideWorkspaceItem>()
   const sessions = new Map<string, string[]>()
   const workspaces = new Map<string, string[]>()
-  const pendingWorkspaces = new Map<string, PendingWorkspaceDefaults>()
+  const pendingOperations = new Map<string, PendingWorkspaceDefaults>()
   const seeded = new Set<string>()
-  if (!existsSync(file)) return { roots, sessions, workspaces, pendingWorkspaces, seeded }
+  if (!existsSync(file)) return { roots, sessions, workspaces, pendingOperations, seeded }
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<SideWorkspacesFile>
     if (typeof parsed.roots === 'object' && parsed.roots !== null) {
@@ -414,14 +415,16 @@ export function loadSideWorkspaces(file: string, warn: (message: string) => void
         if (keys.length > 0) workspaces.set(workspaceKey, keys)
       }
     }
-    if (typeof parsed.pendingWorkspaces === 'object' && parsed.pendingWorkspaces !== null) {
-      for (const [workspacePath, raw] of Object.entries(parsed.pendingWorkspaces)) {
-        const workspaceKey = normalizeWorkspaceKey(workspacePath)
-        if (workspaceKey === null || typeof raw !== 'object' || raw === null) continue
-        const record = raw as { keys?: unknown; stagedAt?: unknown }
-        if (typeof record.stagedAt !== 'number' || !Number.isFinite(record.stagedAt)) continue
+    if (typeof parsed.pendingOperations === 'object' && parsed.pendingOperations !== null) {
+      for (const [operationId, raw] of Object.entries(parsed.pendingOperations)) {
+        if (typeof operationId !== 'string' || operationId.trim() === '') continue
+        if (typeof raw !== 'object' || raw === null) continue
+        const record = raw as { workspaceKey?: unknown; keys?: unknown; stagedAt?: unknown }
+        if (typeof record.workspaceKey !== 'string' || typeof record.stagedAt !== 'number' || !Number.isFinite(record.stagedAt)) continue
+        const workspaceKey = normalizeWorkspaceKey(record.workspaceKey)
+        if (workspaceKey === null) continue
         const keys = canonicalRootKeyList(record.keys, roots).filter(key => key !== workspaceKey)
-        pendingWorkspaces.set(workspaceKey, { keys, stagedAt: record.stagedAt })
+        pendingOperations.set(operationId.trim(), { workspaceKey, keys, stagedAt: record.stagedAt })
       }
     }
     if (Array.isArray(parsed.seeded)) {
@@ -433,7 +436,7 @@ export function loadSideWorkspaces(file: string, warn: (message: string) => void
   } catch (error) {
     warn(`dsw: cannot read side-workspace state ${file}: ${error instanceof Error ? error.message : String(error)}`)
   }
-  return { roots, sessions, workspaces, pendingWorkspaces, seeded }
+  return { roots, sessions, workspaces, pendingOperations, seeded }
 }
 
 /** New stable side-workspace id (timestamp + random, like the temp machine ids). */
@@ -451,7 +454,7 @@ export class SessionSideWorkspaceStore extends Service {
   private readonly roots = new Map<string, SideWorkspaceItem>()
   private readonly sessions = new Map<string, string[]>()
   private readonly workspaces = new Map<string, string[]>()
-  private readonly pendingWorkspaces = new Map<string, PendingWorkspaceDefaults>()
+  private readonly pendingOperations = new Map<string, PendingWorkspaceDefaults>()
   private readonly seeded = new Set<string>()
   private readonly now: () => number
   private readonly pendingTtlMs: number
@@ -465,7 +468,7 @@ export class SessionSideWorkspaceStore extends Service {
     for (const [key, item] of state.roots) this.roots.set(key, item)
     for (const [sessionId, keys] of state.sessions) this.sessions.set(sessionId, keys)
     for (const [workspaceKey, keys] of state.workspaces) this.workspaces.set(workspaceKey, keys)
-    for (const [workspaceKey, pending] of state.pendingWorkspaces) this.pendingWorkspaces.set(workspaceKey, pending)
+    for (const [operationId, pending] of state.pendingOperations) this.pendingOperations.set(operationId, pending)
     for (const sessionId of state.seeded) this.seeded.add(sessionId)
   }
 
@@ -583,7 +586,7 @@ export class SessionSideWorkspaceStore extends Service {
   setWorkspaceDefaults(workspacePath: string, folders: readonly SideWorkspaceInput[]): SideWorkspaceItem[] {
     const workspaceKey = this.requireWorkspaceKey(workspacePath)
     const keys = this.upsertDefaultFolders(workspaceKey, folders)
-    this.pendingWorkspaces.delete(workspaceKey)
+    this.dropOperationsForWorkspace(workspaceKey)
     this.replaceLiveDefaults(workspaceKey, keys)
     void this.persist()
     return this.listWorkspaceDefaults(workspacePath)
@@ -594,27 +597,49 @@ export class SessionSideWorkspaceStore extends Service {
    * The picker calls this after the primary path is routable and before
    * `onPicked`. A later failed create leaves the previous live defaults.
    */
-  stageWorkspaceDefaults(workspacePath: string, folders: readonly SideWorkspaceInput[]): SideWorkspaceItem[] {
+  stageWorkspaceDefaults(workspacePath: string, folders: readonly SideWorkspaceInput[], operationId: string): SideWorkspaceItem[] {
+    const id = operationId.trim()
+    if (id === '') throw new Error('dsw: workspace default operation id must be a non-empty string')
     const workspaceKey = this.requireWorkspaceKey(workspacePath)
     this.dropStalePending()
-    const previousPending = this.pendingWorkspaces.get(workspaceKey)?.keys ?? []
+    const previous = this.pendingOperations.get(id)?.keys ?? []
     const keys = this.upsertDefaultFolders(workspaceKey, folders)
-    this.pendingWorkspaces.set(workspaceKey, { keys, stagedAt: this.now() })
-    for (const rootKey of previousPending) this.dropRootIfUnreferenced(rootKey)
+    this.pendingOperations.set(id, { workspaceKey, keys, stagedAt: this.now() })
+    for (const rootKey of previous) this.dropRootIfUnreferenced(rootKey)
     void this.persist()
     return this.itemsOf(keys)
   }
 
-  /** Drop a staged default list and keep the live workspace defaults. */
-  abortStagedWorkspaceDefaults(workspacePath: string): boolean {
-    const workspaceKey = normalizeWorkspaceKey(workspacePath)
-    if (workspaceKey === null) return false
-    const pending = this.pendingWorkspaces.get(workspaceKey)
+  /** Drop one staged create operation and keep the live workspace defaults. */
+  abortStagedWorkspaceDefaults(operationId: string): boolean {
+    const id = operationId.trim()
+    const pending = this.pendingOperations.get(id)
     if (pending === undefined) return false
-    this.pendingWorkspaces.delete(workspaceKey)
+    this.pendingOperations.delete(id)
     for (const rootKey of pending.keys) this.dropRootIfUnreferenced(rootKey)
     void this.persist()
     return true
+  }
+
+  /**
+   * Commit one staged operation to the live workspace defaults. When
+   * `sessionId` is given, that session's side roots are replaced with the
+   * committed list so the create session does not keep a pre-commit inherit.
+   */
+  commitStagedWorkspaceDefaults(operationId: string, sessionId?: string): SideWorkspaceItem[] {
+    const id = operationId.trim()
+    const pending = this.pendingOperations.get(id)
+    if (pending === undefined) return []
+    this.pendingOperations.delete(id)
+    this.replaceLiveDefaults(pending.workspaceKey, pending.keys)
+    const sid = (sessionId ?? '').trim()
+    if (sid !== '') {
+      if (pending.keys.length === 0) this.sessions.delete(sid)
+      else this.sessions.set(sid, [...pending.keys])
+      this.seeded.add(sid)
+    }
+    void this.persist()
+    return this.itemsOf(pending.keys)
   }
 
   /**
@@ -630,7 +655,6 @@ export class SessionSideWorkspaceStore extends Service {
     if (this.seeded.has(sid)) return this.listFor(sid)
     this.seeded.add(sid)
     const workspaceKey = normalizeWorkspaceKey(workspacePath)
-    if (workspaceKey !== null) this.commitFreshPending(workspaceKey)
     const defaults = workspaceKey === null ? [] : (this.workspaces.get(workspaceKey) ?? [])
     if (defaults.length > 0) this.sessions.set(sid, [...defaults])
     void this.persist()
@@ -657,8 +681,8 @@ export class SessionSideWorkspaceStore extends Service {
     for (const [sessionId, keys] of this.sessions) sessions[sessionId] = keys
     const workspaces: Record<string, string[]> = {}
     for (const [workspaceKey, keys] of this.workspaces) workspaces[workspaceKey] = keys
-    const pendingWorkspaces: Record<string, PendingWorkspaceDefaults> = {}
-    for (const [workspaceKey, pending] of this.pendingWorkspaces) pendingWorkspaces[workspaceKey] = pending
+    const pendingOperations: Record<string, PendingWorkspaceDefaults> = {}
+    for (const [operationId, pending] of this.pendingOperations) pendingOperations[operationId] = pending
     try {
       mkdirSync(dirname(this.file), { recursive: true })
     } catch {
@@ -669,7 +693,7 @@ export class SessionSideWorkspaceStore extends Service {
         roots,
         sessions,
         workspaces,
-        pendingWorkspaces,
+        pendingOperations,
         seeded: [...this.seeded],
       }, null, 2) + '\n', 'utf8')
     } catch (error) {
@@ -695,7 +719,7 @@ export class SessionSideWorkspaceStore extends Service {
   private dropRootIfUnreferenced(rootKey: string): void {
     const sessionHolds = [...this.sessions.values()].some(keys => keys.includes(rootKey))
     const workspaceHolds = [...this.workspaces.values()].some(keys => keys.includes(rootKey))
-    const pendingHolds = [...this.pendingWorkspaces.values()].some(pending => pending.keys.includes(rootKey))
+    const pendingHolds = [...this.pendingOperations.values()].some(pending => pending.keys.includes(rootKey))
     if (!sessionHolds && !workspaceHolds && !pendingHolds) this.roots.delete(rootKey)
   }
 
@@ -755,23 +779,19 @@ export class SessionSideWorkspaceStore extends Service {
   }
 
   private dropStalePending(): void {
-    for (const [workspaceKey, pending] of [...this.pendingWorkspaces]) {
+    for (const [operationId, pending] of [...this.pendingOperations]) {
       if (this.pendingIsFresh(pending)) continue
-      this.pendingWorkspaces.delete(workspaceKey)
+      this.pendingOperations.delete(operationId)
       for (const rootKey of pending.keys) this.dropRootIfUnreferenced(rootKey)
     }
   }
 
-  /** Promote a fresh staged list to the live defaults; drop a stale one. */
-  private commitFreshPending(workspaceKey: string): void {
-    const pending = this.pendingWorkspaces.get(workspaceKey)
-    if (pending === undefined) return
-    this.pendingWorkspaces.delete(workspaceKey)
-    if (!this.pendingIsFresh(pending)) {
+  private dropOperationsForWorkspace(workspaceKey: string): void {
+    for (const [operationId, pending] of [...this.pendingOperations]) {
+      if (pending.workspaceKey !== workspaceKey) continue
+      this.pendingOperations.delete(operationId)
       for (const rootKey of pending.keys) this.dropRootIfUnreferenced(rootKey)
-      return
     }
-    this.replaceLiveDefaults(workspaceKey, pending.keys)
   }
 }
 
