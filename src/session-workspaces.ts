@@ -22,7 +22,11 @@
  *   never commits these. The picker commits one operation only after that
  *   create produces a session, and abort drops only that operation;
  * - `seeded`: session ids that already went through inheritance (or an
- *   explicit attach), so clearing every side root does not re-seed.
+ *   explicit attach), so clearing every side root does not re-seed;
+ * - `inheritedSessions`: sessionId → workspaceKey for sessions whose side
+ *   roots came only from auto-inherit. A later default commit refreshes
+ *   only those that are still confirmed blank (no conversation events in
+ *   the live or durable session log).
  *
  * Legacy state files that still carry `fs` / `exec` fields on root records
  * load cleanly: the two fields are ignored on read and dropped on the next
@@ -42,6 +46,7 @@ import { dshHome } from './hostkey.ts'
 import { parseSshRoute } from './registry.ts'
 import { remoteRouteFromCwd } from './transport.ts'
 import { hostLocaleOf } from './locale/host.ts'
+import { sessionMessagePresenceOf, type SessionMessagePresence } from './session-message-presence.ts'
 
 /** The two attachment kinds a side workspace can be. */
 export type SideWorkspaceKind = 'local' | 'remote'
@@ -471,12 +476,21 @@ export class SessionSideWorkspaceStore extends Service {
   private readonly inheritedSessions = new Map<string, string>()
   private readonly now: () => number
   private readonly pendingTtlMs: number
+  private readonly sessionMessagePresence: (sessionId: string) => SessionMessagePresence
 
-  constructor(ctx: Context, opts?: { file?: string; now?: () => number; pendingTtlMs?: number }) {
+  constructor(ctx: Context, opts?: {
+    file?: string
+    now?: () => number
+    pendingTtlMs?: number
+    sessionMessagePresence?: (sessionId: string) => SessionMessagePresence
+  }) {
     super(ctx, 'sideWorkspaces')
     this.file = opts?.file ?? defaultSideWorkspacesFile()
     this.now = opts?.now ?? Date.now
     this.pendingTtlMs = opts?.pendingTtlMs ?? WORKSPACE_DEFAULTS_PENDING_TTL_MS
+    const home = dirname(this.file)
+    this.sessionMessagePresence = opts?.sessionMessagePresence
+      ?? (sessionId => sessionMessagePresenceOf(sessionId, home, this.ctx))
     const state = loadSideWorkspaces(this.file, message => this.ctx.logger.warn(message))
     for (const [key, item] of state.roots) this.roots.set(key, item)
     for (const [sessionId, keys] of state.sessions) this.sessions.set(sessionId, keys)
@@ -652,7 +666,7 @@ export class SessionSideWorkspaceStore extends Service {
     this.refreshInheritedSessions(pending.workspaceKey, pending.keys)
     const sid = (sessionId ?? '').trim()
     if (sid !== '' && this.inheritedSessions.get(sid) === pending.workspaceKey) {
-      this.applyInheritedKeys(sid, pending.workspaceKey, pending.keys)
+      if (this.sessionIsConfirmedBlank(sid)) this.applyInheritedKeys(sid, pending.workspaceKey, pending.keys)
     } else if (sid !== '' && !this.seeded.has(sid) && (this.sessions.get(sid) ?? []).length === 0) {
       this.applyInheritedKeys(sid, pending.workspaceKey, pending.keys)
     }
@@ -823,12 +837,22 @@ export class SessionSideWorkspaceStore extends Service {
     for (const rootKey of previous) this.dropRootIfUnreferenced(rootKey)
   }
 
-  /** Refresh sessions that still carry only auto-inherited defaults for this workspace. */
+  /**
+   * Refresh blank sessions that still carry only auto-inherited defaults.
+   * A session that already started a conversation, or whose log cannot be
+   * classified after restart, keeps the side directories it already has.
+   */
   private refreshInheritedSessions(workspaceKey: string, keys: readonly string[]): void {
     for (const [sessionId, inheritedKey] of [...this.inheritedSessions]) {
       if (inheritedKey !== workspaceKey) continue
+      if (!this.sessionIsConfirmedBlank(sessionId)) continue
       this.applyInheritedKeys(sessionId, workspaceKey, keys)
     }
+  }
+
+  /** Only a confirmed blank session may receive a later default-side refresh. */
+  private sessionIsConfirmedBlank(sessionId: string): boolean {
+    return this.sessionMessagePresence(sessionId) === 'blank'
   }
 }
 

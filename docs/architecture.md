@@ -58,7 +58,7 @@
 
 ## 3. 模块地图
 
-`src/` 现 **102** 个 TypeScript 文件：宿主 64、客户端 34、词典 4。下表按职责分组，不堆导出清单。
+`src/` 现 **103** 个 TypeScript 文件：宿主 65、客户端 34、词典 4。下表按职责分组，不堆导出清单。
 
 ### 3.1 宿主
 
@@ -69,7 +69,7 @@
 | 远程组件（代码中称 core） | `core-protocol.ts` `core-client.ts` `core-fake.ts` `core-session.ts` `core-hub.ts` `core-fs.ts` `core-process.ts` `core-deploy.ts` `gzip-tar.ts` | 成帧 RPC、jail 身份、会话缓存、围栏档 fs/spawn、设置页部署、宿主侧 gzip/ustar |
 | 注册表与密钥 | `registry.ts` `hostkey.ts` `credential.ts` | machines.json、TOFU、OS 钥匙串、`~/.ssh/config` |
 | 混合门面 | `mixed.ts` | `ctx.subprocess` / `ctx.fs` 的唯一实现：按 cwd / targetKey 路由 |
-| 会话状态 | `session-workspaces.ts` `session-connections.ts` `session-remote-context.ts` `remote-component-context.ts` | 副根清单、本会话已连接机器、每台机器的组件是否生效、提示注入判定 |
+| 会话状态 | `session-workspaces.ts` `session-message-presence.ts` `session-connections.ts` `session-remote-context.ts` `remote-component-context.ts` | 副根清单、会话是否已开始对话、本会话已连接机器、每台机器的组件是否生效、提示注入判定 |
 | 远程策略 | `remote-approval-gate.ts` `remote-sandbox.ts` `remote-sandbox-fence.ts` `remote-policy.ts` `remote-confine.ts` | 审批门；远程组件拒绝文案与 bwrap 档位常量；会话 `/permission`→远程组件 `--sandbox`；远程 cwd 上 confine 短路 |
 | 通道与工具 | `web.ts` `web-channel.ts` `tools.ts` `exec-tools.ts` `model-prompts.ts` | `/api/dsw/*`、`sw_*`、win32 `bash`、model-facing 英文常量 |
 
@@ -98,7 +98,7 @@
 | 混合门面与路由 | Cordis 同名服务只能注册一次，故聚合行是 `subprocess`/`fs` 的唯一实现。`worldOfCwd` / `worldOfTargetKey` 判定 local vs remote；`resolve`/`lstat` 先看副根。`resolveExecutable` 恒走本地。`remoteArgvOf` 把 Windows 程序名削成裸名，并把参数里的占位路径和 `ssh://` 改写成远端 POSIX（`BUG-28`）。 | `mixed.ts` |
 | 注册表与 `ssh://` | `ctx.sshRegistry` 是机器宇宙的唯一真相。持久化 `<dsh home>/remote-workspaces/machines.json`。路由 `ssh://<id>/<path>`，以及本地占位树 `dsw-routes/`（旧 `dsh-ssh-routes/` 仍为活会话服务）。 | `registry.ts` `transport.ts` |
 | 会话连接门 | `sw_connect` 只接受**已注册**机器 id（`machines: string[]`），决定本会话看见哪些远程工具与提示。凭据永不进模型参数面。这是可见性门，不是强制门。 | `session-connections.ts` [ADR-0021](./decisions/ADR-0021-session-machine-connections.md) |
-| 副工作区 | 声明清单：挂/卸 + label + 远程根路由；无独立权限档（`/permission` 整会话一档）。WW 下与主根同权（[ADR-0028](./decisions/ADR-0028-region-permission-matrix.md) §5，`REQ-I24`）：本机副根按目标路径/命令 cwd 把本次策略的 `workspaceRoot` 换成该根（`side-root-policy.ts`）；远程副根每根一条 serve（`core-hub.ts` `sideRootsOf`）。兄弟根一次调用只认一个，跨根写要提权。`REQ-I32`：多文件夹创建按操作 id 把非主文件夹暂存到 `pendingOperations`；主目录路由失败则不暂存。继承只读已提交的 `workspaces`。该次 `workspaces.create({ path })` 成功返回后才按操作 id 提交；失败只 abort 该操作。仅自动继承的会话会换成新默认副目录，用户明确挂/卸过的会话不改。 | `session-workspaces.ts` `side-root-policy.ts` [ADR-0019](./decisions/ADR-0019-side-workspace-permission-retirement.md) |
+| 副工作区 | 声明清单：挂/卸 + label + 远程根路由；无独立权限档（`/permission` 整会话一档）。WW 下与主根同权（[ADR-0028](./decisions/ADR-0028-region-permission-matrix.md) §5，`REQ-I24`）：本机副根按目标路径/命令 cwd 把本次策略的 `workspaceRoot` 换成该根（`side-root-policy.ts`）；远程副根每根一条 serve（`core-hub.ts` `sideRootsOf`）。兄弟根一次调用只认一个，跨根写要提权。`REQ-I32`：多文件夹创建按操作 id 把非主文件夹暂存到 `pendingOperations`；主目录路由失败则不暂存。继承只读已提交的 `workspaces`。该次 `workspaces.create({ path })` 成功返回后才按操作 id 提交；失败只 abort 该操作。仅自动继承且尚未开始对话的空白会话会换成新默认副目录；已经发过消息的会话、以及用户明确挂/卸过的会话不改。是否已开始对话以宿主会话日志为准（出现 `turn/start` 或用户/助手消息）；重启后读 `<dsh home>/sessions` 的 JSONL 或 SQLite，读不到就保持旧会话不动。 | `session-workspaces.ts` `side-root-policy.ts` [ADR-0019](./decisions/ADR-0019-side-workspace-permission-retirement.md) |
 | 审批门 | 混合 subprocess 远程分支上的可选门（`remoteApproval: off\|human\|ai`，默认 `off`）。拦 shell 形状的 spawn 与远程终端；SFTP 写路径不设门。 | `remote-approval-gate.ts` [ADR-0020](./decisions/ADR-0020-remote-approval-gate.md) |
 | 远端围栏 | 一次命令围不围栏，看这次 argv 上有没有 confine 标记，不看会话档本身（ADR-0031）。围栏档会 confine 并记下这份 argv；`danger-full-access` 跳过 confine，无标记就是 `--sandbox off`。混合门面改写 argv 时把已有标记搬过去（`BUG-25`）；模型另造的同内容数组仍然对不上。有 Linux 组件则文件、命令、浏览走组件 RPC。没有组件时，围栏档的写和命令拒绝、读降 SFTP；完全权限退回 SFTP 和裸 SSH。组件缺了、版本过了线，或 sha256 不在历次官方发布的白名单里，`sw_connect` 和围栏档第一次使用直接换成这份插件自带的，不弹审批（`BUG-26` / `BUG-27`）。同一条 major.minor 且哈希在名单里就继续用，不用逐台再部署。已是当前版本且哈希已知则不装。人开的终端没有标记，所以放行；模型侧 persistent shell 有标记，围栏档拒绝。运行时上下文 `dsw-session-workspace` 列出本会话每一台已连接机器（含 cwd 上的主工作区）的组件是否生效：同一条 major.minor 且哈希已知（或这次探测没算哈希）为生效；缺了、跨线、读不出或名单外为未生效。探测缓存在进程内，部署成功后清掉。同一份上下文还写当前有效目录的远端路径和本地占位路径，并按这次装配的有效 cwd 重算（`sw_use_machine` 换机器后下一份快照会换）。同机副根写成 POSIX 路径；另一台机器仍用 `ssh://`。bubblewrap 和 Landlock 都不可用时，围栏档只能读；写入和命令的拒绝要求用完全权限重试，审批提示问用户。这类环境失败下一次 require 会重开一次 serve，仍失败则约 15 秒内不再开（`BUG-31`）；版本、溯源和缺组件的失败仍要 close 或重新部署才清。组件行由 context provider 读探测缓存写出：宿主发请求前会按 provider 重渲染，只在 assemble 里追加留不住（`BUG-29`）。官方 grep/glob 在 Windows 上对 `rg` 打出的 POSIX 绝对路径做 `path.relative` 时会加成当前盘符；远程 `rg` 的标准输出在进收集器前改写成占位路径（`BUG-28`）。逐格见 §4.1。 | `core-*.ts` `core/` `remote-policy.ts` `remote-confine.ts` `remote-confine-policy.ts` `remote-component-context.ts` [ADR-0031](./decisions/ADR-0031-remote-fence-confine-policy.md) [ADR-0025](./decisions/ADR-0025-remote-session-sandbox.md) [ADR-0024](./decisions/ADR-0024-remote-core-protocol.md) |
 | 浏览器通道 | 官方共享 `/api` 上的精确 Fetch 路由 `/api/dsw/<endpoint>`（`connection.fetch.register`）。端点清单以 `web.ts` 的 `CHANNEL_ENDPOINTS` 为准，含 `session.ws.*`、`workspace.sides.set` / `stage` / `abort` / `commit`、`session.conn.*`、`core.deploy` / `core.status`。 | `web.ts` `web-channel.ts` [ADR-0018](./decisions/ADR-0018-browser-channel-on-shared-api.md) |

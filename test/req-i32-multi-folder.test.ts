@@ -6,8 +6,9 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { zstdCompressSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import {
@@ -39,6 +40,30 @@ function localKey(...parts: string[]): string {
 
 function storeAt(dir: string): SessionSideWorkspaceStore {
   return new SessionSideWorkspaceStore(new Context(), { file: join(dir, 'state.json') })
+}
+
+/** Write a durable JSONL session log the host would leave under `<home>/sessions`. */
+function writeSessionLog(home: string, sessionId: string, conversation: boolean, compressed = false): void {
+  const dir = join(home, 'sessions', '--fixture--', sessionId)
+  mkdirSync(dir, { recursive: true })
+  const header = JSON.stringify({ type: 'session', version: 3, id: sessionId, createdAt: 1, isSeeded: false, delegationDepth: 0 })
+  const lines = [header]
+  if (conversation) {
+    lines.push(JSON.stringify({ type: 'turn/start', seq: 0, time: 2, data: { turn: 1 } }))
+    lines.push(JSON.stringify({
+      type: 'user/message', seq: 1, time: 3, data: { source: { kind: 'user' }, content: 'hello' },
+      surfaceOp: 'append',
+    }))
+  }
+  const text = `${lines.join('\n')}\n`
+  if (compressed) {
+    const headerFrame = zstdCompressSync(Buffer.from(`${header}\n`))
+    const rest = lines.slice(1).join('\n')
+    const body = rest === '' ? Buffer.alloc(0) : zstdCompressSync(Buffer.from(`${rest}\n`))
+    writeFileSync(join(dir, 'session.v3.jsonl.zstd'), body.length === 0 ? headerFrame : Buffer.concat([headerFrame, body]))
+    return
+  }
+  writeFileSync(join(dir, 'session.v3.jsonl'), text)
 }
 
 test('REQ-I32: normalizeWorkspaceKey collapses remote spellings and canonicalizes local paths', () => {
@@ -410,6 +435,7 @@ test('REQ-I32: committing new defaults refreshes a reused blank that only auto-i
   const oldExtra = localKey(dir, 'old-extra')
   const newExtra = localKey(dir, 'new-extra')
   store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
+  writeSessionLog(dir, 'blank-s', false)
   assert.deepEqual(store.inheritWorkspaceDefaults('blank-s', primary).map(item => item.id), ['sw-old'])
 
   store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }], 'op-blank')
@@ -488,6 +514,7 @@ test('REQ-I32 B: a successful create writes defaults and refreshes a reused blan
   const primary = localKey(dir, 'late')
   const extraB = localKey(dir, 'extra-b')
   // Single-folder open: the blank session is seeded with no side dirs.
+  writeSessionLog(dir, 'blank-late', false)
   assert.deepEqual(store.inheritWorkspaceDefaults('blank-late', primary), [])
 
   await deliverMultiFolderWorkspace(
@@ -524,4 +551,114 @@ test('REQ-I32: inherit after a staged confirm does not overwrite a session that 
   store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }], 'op-explicit')
   assert.deepEqual(store.inheritWorkspaceDefaults('sess-explicit', primary).map(item => item.id), ['sw-explicit'])
   assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
+})
+
+function assertProblemC(
+  home: string,
+  primary: string,
+  inheritCwd: string,
+  extraA: string,
+  extraB: string,
+): void {
+  const store = storeAt(home)
+  store.setWorkspaceDefaults(primary, [
+    { id: 'sw-a', kind: 'local', path: extraA },
+    { id: 'sw-b', kind: 'local', path: extraB },
+  ])
+  writeSessionLog(home, 'sess-talked', true, true)
+  writeSessionLog(home, 'sess-blank', false)
+  assert.deepEqual(store.inheritWorkspaceDefaults('sess-talked', inheritCwd).map(item => item.id), ['sw-a', 'sw-b'])
+  assert.deepEqual(store.inheritWorkspaceDefaults('sess-blank', inheritCwd).map(item => item.id), ['sw-a', 'sw-b'])
+
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-a', kind: 'local', path: extraA }], 'op-c')
+  store.commitStagedWorkspaceDefaults('op-c')
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-a'])
+  assert.deepEqual(store.listFor('sess-talked').map(item => item.id), ['sw-a', 'sw-b'])
+  assert.deepEqual(store.listFor('sess-blank').map(item => item.id), ['sw-a'])
+  assert.deepEqual(store.inheritWorkspaceDefaults('sess-new', inheritCwd).map(item => item.id), ['sw-a'])
+}
+
+test('REQ-I32 C: a local session with messages keeps inherited sides; a blank session refreshes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const primary = localKey(dir, 'main')
+  assertProblemC(dir, primary, primary, localKey(dir, 'extra-a'), localKey(dir, 'extra-b'))
+})
+
+test('REQ-I32 C: an ssh:// session with messages keeps inherited sides; a blank session refreshes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const extraA = localKey(dir, 'extra-a')
+  const extraB = localKey(dir, 'extra-b')
+  const store = storeAt(dir)
+  store.setWorkspaceDefaults('ssh://c1/srv/work', [
+    { id: 'sw-a', kind: 'local', path: extraA },
+    { id: 'sw-b', kind: 'local', path: extraB },
+  ])
+  writeSessionLog(dir, 'sess-talked', true)
+  writeSessionLog(dir, 'sess-blank', false)
+  const cwd = sshRoutePlaceholder('c1', '/srv/work')
+  store.inheritWorkspaceDefaults('sess-talked', cwd)
+  store.inheritWorkspaceDefaults('sess-blank', cwd)
+  store.setWorkspaceDefaults('ssh://c1/srv/work', [{ id: 'sw-a', kind: 'local', path: extraA }])
+  assert.deepEqual(store.listFor('sess-talked').map(item => item.id), ['sw-a', 'sw-b'])
+  assert.deepEqual(store.listFor('sess-blank').map(item => item.id), ['sw-a'])
+  assert.deepEqual(store.inheritWorkspaceDefaults('sess-new', cwd).map(item => item.id), ['sw-a'])
+})
+
+test('REQ-I32 C: after reload, a session with messages still keeps its inherited sides', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const primary = localKey(dir, 'main')
+  const extraA = localKey(dir, 'extra-a')
+  const extraB = localKey(dir, 'extra-b')
+  const file = join(dir, 'state.json')
+  const store = new SessionSideWorkspaceStore(new Context(), { file })
+  store.setWorkspaceDefaults(primary, [
+    { id: 'sw-a', kind: 'local', path: extraA },
+    { id: 'sw-b', kind: 'local', path: extraB },
+  ])
+  writeSessionLog(dir, 'sess-talked', true)
+  writeSessionLog(dir, 'sess-blank', false)
+  store.inheritWorkspaceDefaults('sess-talked', primary)
+  store.inheritWorkspaceDefaults('sess-blank', primary)
+
+  const revived = new SessionSideWorkspaceStore(new Context(), { file })
+  revived.stageWorkspaceDefaults(primary, [{ id: 'sw-a', kind: 'local', path: extraA }], 'op-c-restart')
+  revived.commitStagedWorkspaceDefaults('op-c-restart')
+  assert.deepEqual(revived.listWorkspaceDefaults(primary).map(item => item.id), ['sw-a'])
+  assert.deepEqual(revived.listFor('sess-talked').map(item => item.id), ['sw-a', 'sw-b'])
+  assert.deepEqual(revived.listFor('sess-blank').map(item => item.id), ['sw-a'])
+})
+
+test('REQ-I32 C: after reload, an ssh:// session with messages still keeps its inherited sides', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const extraA = localKey(dir, 'extra-a')
+  const extraB = localKey(dir, 'extra-b')
+  const file = join(dir, 'state.json')
+  const cwd = sshRoutePlaceholder('c1', '/srv/work')
+  const store = new SessionSideWorkspaceStore(new Context(), { file })
+  store.setWorkspaceDefaults('ssh://c1/srv/work', [
+    { id: 'sw-a', kind: 'local', path: extraA },
+    { id: 'sw-b', kind: 'local', path: extraB },
+  ])
+  writeSessionLog(dir, 'sess-talked', true, true)
+  store.inheritWorkspaceDefaults('sess-talked', cwd)
+
+  const revived = new SessionSideWorkspaceStore(new Context(), { file })
+  revived.setWorkspaceDefaults('ssh://c1/srv/work', [{ id: 'sw-a', kind: 'local', path: extraA }])
+  assert.deepEqual(revived.listFor('sess-talked').map(item => item.id), ['sw-a', 'sw-b'])
+  assert.deepEqual(revived.inheritWorkspaceDefaults('sess-new', cwd).map(item => item.id), ['sw-a'])
+})
+
+test('REQ-I32 C: an inherited session whose log cannot be classified is left unchanged', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const store = storeAt(dir)
+  const primary = localKey(dir, 'main')
+  const extraA = localKey(dir, 'extra-a')
+  const extraB = localKey(dir, 'extra-b')
+  store.setWorkspaceDefaults(primary, [
+    { id: 'sw-a', kind: 'local', path: extraA },
+    { id: 'sw-b', kind: 'local', path: extraB },
+  ])
+  store.inheritWorkspaceDefaults('sess-unknown', primary)
+  store.setWorkspaceDefaults(primary, [{ id: 'sw-a', kind: 'local', path: extraA }])
+  assert.deepEqual(store.listFor('sess-unknown').map(item => item.id), ['sw-a', 'sw-b'])
 })
