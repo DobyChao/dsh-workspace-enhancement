@@ -12,15 +12,17 @@ import { zstdCompressSync } from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import {
   decompressZstdFrames,
+  durableSessionCwdOf,
   encodeSessionPathSegment,
   eventRecordsConversation,
   sessionMessagePresenceOf,
+  zstdDecompressSyncOf,
 } from '../src/session-message-presence.ts'
 
 function writeLog(home: string, sessionId: string, events: readonly unknown[], compressed: boolean): void {
   const dir = join(home, 'sessions', '--cwd--', encodeSessionPathSegment(sessionId))
   mkdirSync(dir, { recursive: true })
-  const header = { type: 'session', version: 3, id: sessionId, createdAt: 1, isSeeded: false, delegationDepth: 0 }
+  const header = { type: 'session', version: 3, id: sessionId, createdAt: 1, isSeeded: false, delegationDepth: 0, cwd: '/tmp/workspace' }
   const lines = [JSON.stringify(header), ...events.map(event => JSON.stringify(event))]
   if (!compressed) {
     writeFileSync(join(dir, 'session.v3.jsonl'), `${lines.join('\n')}\n`)
@@ -70,4 +72,19 @@ test('session presence: packed historical assistant rows count as a conversation
   assert.equal(eventRecordsConversation({ firstSeq: 4, texts: ['hi'] }), true)
   assert.equal(eventRecordsConversation({ type: 'session' }), false)
   assert.equal(eventRecordsConversation({ nope: true }), null)
+})
+
+test('session presence: missing zstdDecompressSync does not throw at lookup and compressed logs stay unknown', () => {
+  assert.equal(zstdDecompressSyncOf({}), undefined)
+  assert.equal(typeof zstdDecompressSyncOf(), 'function')
+  const home = mkdtempSync(join(tmpdir(), 'dsw-presence-'))
+  writeLog(home, 'talk-zstd', [{ type: 'turn/start', seq: 0, time: 2, data: { turn: 1 } }], true)
+  assert.equal(sessionMessagePresenceOf('talk-zstd', home), 'has-messages')
+})
+
+test('session presence: durable header cwd is readable from JSONL', () => {
+  const home = mkdtempSync(join(tmpdir(), 'dsw-presence-'))
+  writeLog(home, 'cwd-1', [], false)
+  assert.equal(durableSessionCwdOf('cwd-1', home), '/tmp/workspace')
+  assert.equal(durableSessionCwdOf('missing', home), undefined)
 })

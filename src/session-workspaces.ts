@@ -624,6 +624,31 @@ export class SessionSideWorkspaceStore extends Service {
   }
 
   /**
+   * REQ-I32: copy THIS session's current side-root list into the workspace
+   * defaults. The list is read from the store, never from a client payload.
+   * An empty session list clears the workspace default. The promoting
+   * session's own attachments are left as they are.
+   */
+  setWorkspaceDefaultsFromSession(sessionId: string, workspacePath: string): SideWorkspaceItem[] {
+    const sid = sessionId.trim()
+    if (sid === '') throw new Error('dsw: workspace default session id must be a non-empty string')
+    const folders: SideWorkspaceInput[] = this.listFor(sid).map(item => ({
+      id: item.id,
+      kind: item.kind,
+      path: item.rootKey,
+      label: item.label,
+    }))
+    return this.setWorkspaceDefaults(workspacePath, folders)
+  }
+
+  /** Whether this session's side roots already equal the workspace defaults. */
+  sessionSidesMatchWorkspaceDefaults(sessionId: string, workspacePath: string): boolean {
+    const current = this.listFor(sessionId).map(item => item.rootKey)
+    const defaults = this.listWorkspaceDefaults(workspacePath).map(item => item.rootKey)
+    return current.length === defaults.length && current.every((key, index) => key === defaults[index])
+  }
+
+  /**
    * REQ-I32: stage default side directories without replacing the live list.
    * The picker calls this after the primary path is routable and before
    * `onPicked`. A later failed create leaves the previous live defaults.

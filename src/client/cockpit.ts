@@ -343,3 +343,20 @@ export function asConnectedIds(value: unknown): string[] {
   const list = isRecord(value) && Array.isArray(value.items) ? value.items : []
   return normalizeIds(list)
 }
+
+/** Server snapshot of whether this session can promote its sides to workspace defaults. */
+export interface SideDefaultState {
+  available: boolean
+  matches: boolean
+  workspaceKey: string | null
+}
+
+/** Parse `session.ws.defaultState` / `session.ws.setDefault`. Junk reads as unavailable. */
+export function asSideDefaultState(value: unknown): SideDefaultState {
+  if (!isRecord(value)) return { available: false, matches: false, workspaceKey: null }
+  return {
+    available: value.available === true,
+    matches: value.matches === true,
+    workspaceKey: typeof value.workspaceKey === 'string' && value.workspaceKey !== '' ? value.workspaceKey : null,
+  }
+}

@@ -175,6 +175,7 @@ export const zh = {
   'rpc.sideWsPathLocal': '副工作区路径必须是绝对本地路径：{path}',
   'rpc.workspacePathInvalid': '工作区路径无效：{path}',
   'rpc.workspaceSidesFolders': '源文件夹列表无效',
+  'rpc.sideWsNoWorkspace': '这个会话不属于任何工作区，不能设为默认',
   // REQ-I11：会话连接存储与 session.conn.* RPC 的错误面
   'rpc.connStoreNotMounted': '会话连接存储未挂载（是否已挂载 dsw/web？）',
   'rpc.connUnknownMachine': '未知机器 id：{ids} — 已知：{known}',
@@ -377,6 +378,12 @@ export const zh = {
   'side.main.heading': '主工作区',
   'side.main.none': '本地会话，无远程主工作区',
   'side.roots.heading': '副工作区',
+  'side.default.hint': '这里的改动只对当前对话有效。点「设为默认」后，这个工作区的新对话也会使用这些副目录；已有消息的对话不变。',
+  'side.default.button': '设为默认',
+  'side.default.already': '已是默认',
+  'side.default.saved': '已设为这个工作区的默认副目录',
+  'side.default.failed': '没能设为默认，原来的默认副目录没有改动',
+  'side.default.noWorkspace': '这个会话不属于任何工作区，不能设为默认',
 
   /* ----------------------------------------------- remote-status-entry.tsx */
   'header.remote.label': '远程状态',

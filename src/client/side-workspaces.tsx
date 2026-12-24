@@ -43,11 +43,13 @@ import type { CockpitMachine, CockpitSideRow, ConnectionRow } from './cockpit.ts
 import {
   asConnectedIds,
   asMachineRows,
+  asSideDefaultState,
   asSideRows,
   cockpitViewOf,
   machineEndpointOf,
   toggleRequest,
 } from './cockpit.ts'
+import type { SideDefaultState } from './cockpit.ts'
 import type { WireResult } from './index.ts'
 import type { RemoteStatusSeats } from './remote-status.ts'
 import { zhBaseline } from './status.tsx'
@@ -110,9 +112,10 @@ function useSessionCwd(props: SideWorkspacesProps): string | undefined {
 }
 
 /** The trigger: one per-session button in the header action row. */
-export function SideWorkspacesAction(props: SideWorkspacesProps): JSX.Element {
+export function SideWorkspacesAction(props: SideWorkspacesProps): JSX.Element | null {
   const t = props.t ?? zhBaseline
   const [open, setOpen] = useState(false)
+  if (typeof props.sessionId !== 'string' || props.sessionId.trim() === '') return null
   const panel = open
     ? <SideWorkspacesPanel {...props} t={t} injected={props} onClose={() => setOpen(false)} />
     : null
@@ -145,6 +148,9 @@ export function SideWorkspacesPanel(props: SideWorkspacesProps & { injected: Flo
   const [busy, setBusy] = useState(true)
   const [toggling, setToggling] = useState('')
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [defaults, setDefaults] = useState<SideDefaultState>({ available: false, matches: false, workspaceKey: null })
+  const [savingDefault, setSavingDefault] = useState(false)
   const [draftKind, setDraftKind] = useState<'local' | 'remote'>('local')
   const [draftPath, setDraftPath] = useState('')
   const [draftMachine, setDraftMachine] = useState('')
@@ -170,11 +176,13 @@ export function SideWorkspacesPanel(props: SideWorkspacesProps & { injected: Flo
       injected.rpc('session.ws.list', { sessionId, ...(cwd !== undefined && cwd !== '' ? { cwd } : {}) }),
       injected.rpc('machines.list', {}),
       injected.rpc('session.conn.list', { sessionId }),
-    ]).then(([listResult, machinesResult, connResult]) => {
+      injected.rpc('session.ws.defaultState', { sessionId }),
+    ]).then(([listResult, machinesResult, connResult, defaultResult]) => {
       setItems(asSideRows(unwrap(listResult, t)))
       const rows = asMachineRows(unwrap(machinesResult, t))
       setMachines(rows)
       setConnected(asConnectedIds(unwrap(connResult, t)))
+      setDefaults(asSideDefaultState(unwrap(defaultResult, t)))
       setDraftMachine(current => current !== '' ? current : (rows[0]?.id ?? ''))
       setBusy(false)
     }).catch((reason: unknown) => {
@@ -307,6 +315,23 @@ export function SideWorkspacesPanel(props: SideWorkspacesProps & { injected: Flo
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
   }
 
+  const saveAsDefault = (): void => {
+    if (!defaults.available || defaults.matches || savingDefault) return
+    setSavingDefault(true)
+    setError('')
+    setNotice('')
+    injected.rpc('session.ws.setDefault', { sessionId }).then(result => {
+      unwrap(result, t)
+      setNotice(t('side.default.saved'))
+      setSavingDefault(false)
+      refresh(true)
+    }).catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : t('side.default.failed'))
+      setSavingDefault(false)
+      refresh(true)
+    })
+  }
+
   return (
     <div className={styles.panel} {...backdropDismissProps(onClose)}>
       <div ref={cardRef} className={styles.card} role="dialog" aria-label={t('side.card.label')} onKeyDown={(event) => { if (event.key === 'Escape') onClose() }}>
@@ -322,6 +347,7 @@ export function SideWorkspacesPanel(props: SideWorkspacesProps & { injected: Flo
         */}
         <div className={styles.body}>
           {error !== '' ? <div className={styles.error}>{error}</div> : null}
+          {notice !== '' ? <div className={styles.hint}>{notice}</div> : null}
 
           {/* 1. main workspace — read-only, driven by the session's own cwd. */}
           <div className={styles.section}>
@@ -343,6 +369,18 @@ export function SideWorkspacesPanel(props: SideWorkspacesProps & { injected: Flo
           {/* 2. side roots — the REQ-I7 declaration list, behaviour unchanged. */}
           <div className={`${styles.section} ${styles.divided}`}>
             <div className={styles.sectionTitle}>{t('side.roots.heading')}</div>
+            <div className={styles.hint}>{t('side.default.hint')}</div>
+            <div className={styles.fieldRow}>
+              <button
+                type="button"
+                className={`${styles.button} ${styles.primary}`}
+                disabled={busy || savingDefault || !defaults.available || defaults.matches}
+                onClick={saveAsDefault}
+              >
+                {defaults.matches && defaults.available ? t('side.default.already') : t('side.default.button')}
+              </button>
+            </div>
+            {!defaults.available ? <div className={styles.hint}>{t('side.default.noWorkspace')}</div> : null}
             <div className={styles.list}>
               {busy && items.length === 0 ? <div className={styles.loading}>{t('side.loading')}</div> : null}
               {items.length === 0 ? <div className={styles.empty}>{t('side.empty')}</div> : null}

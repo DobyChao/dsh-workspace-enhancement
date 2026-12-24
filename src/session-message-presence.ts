@@ -12,12 +12,21 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { zstdDecompressSync } from 'node:zlib'
+import * as zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import type { Context } from '@deepseek-ai/cordis'
 
 /** Confirmed blank, confirmed started, or not safe to classify. */
 export type SessionMessagePresence = 'blank' | 'has-messages' | 'unknown'
+
+/** Node 22.8–22.14 do not export `zstdDecompressSync`; a static named import throws at load. */
+export function zstdDecompressSyncOf(
+  mod: { zstdDecompressSync?: unknown } = zlib,
+): ((buffer: Buffer) => Buffer) | undefined {
+  return typeof mod.zstdDecompressSync === 'function'
+    ? mod.zstdDecompressSync as (buffer: Buffer) => Buffer
+    : undefined
+}
 
 const ZSTD_MAGIC = 0xfd2fb528
 
@@ -77,6 +86,19 @@ export function sessionMessagePresenceOf(
   const live = liveSessionPresence(sid, ctx)
   if (live !== undefined) return live
   return durableSessionPresence(sid, dshHome)
+}
+
+/**
+ * Durable cwd from the host session header, used when the live session is not
+ * loaded. Returns undefined when the log cannot be read with confidence.
+ */
+export function durableSessionCwdOf(sessionId: string, dshHome: string): string | undefined {
+  const sid = sessionId.trim()
+  if (sid === '') return undefined
+  const sessionsRoot = join(dshHome, 'sessions')
+  const sqlite = sqliteSessionCwd(sid, join(sessionsRoot, '.segments', 'sessions.sqlite'))
+  if (sqlite !== undefined) return sqlite === '' ? undefined : sqlite
+  return jsonlSessionCwd(sid, sessionsRoot)
 }
 
 /** Read a live Cordis session when the host has already loaded it. */
@@ -153,6 +175,47 @@ function sqliteSessionPresence(sessionId: string, dbPath: string): SessionMessag
     } catch {
       // Closing a failed read must not hide the unknown result.
     }
+  }
+}
+
+function sqliteSessionCwd(sessionId: string, dbPath: string): string | undefined {
+  if (!existsSync(dbPath)) return undefined
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true })
+    const row = db.prepare('SELECT cwd FROM sessions WHERE session_id = ?').get(sessionId) as { cwd?: unknown } | undefined
+    if (row === undefined) return undefined
+    return typeof row.cwd === 'string' ? row.cwd : ''
+  } catch {
+    return undefined
+  } finally {
+    try {
+      db?.close()
+    } catch {
+      // Ignore close failures; the caller falls through to JSONL.
+    }
+  }
+}
+
+function jsonlSessionCwd(sessionId: string, sessionsRoot: string): string | undefined {
+  if (!existsSync(sessionsRoot)) return undefined
+  let encoded: string
+  try {
+    encoded = encodeSessionPathSegment(sessionId)
+  } catch {
+    return undefined
+  }
+  const logPath = findJsonlLog(sessionsRoot, encoded)
+  if (logPath === null) return undefined
+  try {
+    const text = readJsonlText(logPath)
+    const first = text.split('\n').find(line => line.trim() !== '')
+    if (first === undefined) return undefined
+    const parsed = JSON.parse(first) as { type?: unknown; cwd?: unknown }
+    if (parsed.type !== 'session') return undefined
+    return typeof parsed.cwd === 'string' && parsed.cwd.trim() !== '' ? parsed.cwd : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -234,7 +297,11 @@ function parseGenerationName(name: string): { version: number; compressed: boole
 
 function readJsonlText(path: string): string {
   const bytes = readFileSync(path)
-  if (path.endsWith('.jsonl.zstd')) return decompressZstdFrames(bytes).toString('utf8')
+  if (path.endsWith('.jsonl.zstd')) {
+    const inflate = zstdDecompressSyncOf()
+    if (inflate === undefined) throw new Error('zstd session log cannot be read on this Node runtime')
+    return decompressZstdFrames(bytes, inflate).toString('utf8')
+  }
   return bytes.toString('utf8')
 }
 
@@ -243,7 +310,14 @@ function readJsonlText(path: string): string {
  * Node's one-shot decoder only expands the first frame, so each frame is
  * located and inflated separately. A torn tail is ignored.
  */
-export function decompressZstdFrames(buffer: Buffer): Buffer {
+export function decompressZstdFrames(
+  buffer: Buffer,
+  inflate: (buffer: Buffer) => Buffer = (() => {
+    const fn = zstdDecompressSyncOf()
+    if (fn === undefined) throw new Error('zstd session log cannot be read on this Node runtime')
+    return fn
+  })(),
+): Buffer {
   const parts: Buffer[] = []
   let offset = 0
   while (offset < buffer.length) {
@@ -295,7 +369,7 @@ export function decompressZstdFrames(buffer: Buffer): Buffer {
       if (buffer.length - offset < 4) break
       offset += 4
     }
-    parts.push(zstdDecompressSync(buffer.subarray(start, offset)))
+    parts.push(inflate(buffer.subarray(start, offset)))
   }
   if (parts.length === 0) throw new Error('corrupt Zstandard session log: no complete frame')
   return Buffer.concat(parts)

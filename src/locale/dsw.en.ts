@@ -165,6 +165,7 @@ const en: Record<DswKey, string> = {
   'rpc.sideWsPathLocal': 'side workspace path must be an absolute local path: {path}',
   'rpc.workspacePathInvalid': 'invalid workspace path: {path}',
   'rpc.workspaceSidesFolders': 'source folder list is invalid',
+  'rpc.sideWsNoWorkspace': 'this session is not in a workspace, so it cannot be saved as the default',
   // REQ-I11: session-connection store and session.conn.* RPC error surface.
   'rpc.connStoreNotMounted': 'the session-connection store is not mounted (is dsw/web mounted?)',
   'rpc.connUnknownMachine': 'unknown machine id(s): {ids} — known: {known}',
@@ -368,6 +369,12 @@ const en: Record<DswKey, string> = {
   'side.main.heading': 'Main workspace',
   'side.main.none': 'Local session — no remote main workspace',
   'side.roots.heading': 'Side workspaces',
+  'side.default.hint': 'Changes here apply only to this conversation. After Set as default, new conversations in this workspace use the same side directories; conversations that already have messages stay unchanged.',
+  'side.default.button': 'Set as default',
+  'side.default.already': 'Already default',
+  'side.default.saved': 'Saved as this workspace\'s default side directories',
+  'side.default.failed': 'Could not set as default; the previous defaults were left unchanged',
+  'side.default.noWorkspace': 'This session is not in a workspace, so it cannot be saved as the default',
 
   /* ----------------------------------------------- remote-status-entry.tsx */
   'header.remote.label': 'Remote status',

@@ -246,6 +246,20 @@ export function apply(ctx: Context): void {
       locale: 'dsw',
       inject: injected,
     }, SideWorkspacesAction))
+  // 0.3.0-rc.4 hides `conversation.session.header` chrome while the session is
+  // blank (`hideChrome: blank`), so the header action is absent on the new
+  // session page. `conversation.hero.options` is the public session-scoped
+  // list on that page and unmounts after the first message, so the same
+  // button does not appear twice.
+  ctx.slots.inject('conversation.hero.options', () =>
+    ctx.slots.register({
+      name: 'conversation.hero.options',
+      id: 'dsh-workspace-enhancement-side-hero',
+      order: 25,
+      label: () => t('side.headerAction.label'),
+      locale: 'dsw',
+      inject: injected,
+    }, SideWorkspacesAction))
   // t4: the header's remote-status cell. `conversation.session.header.utilities`
   // is the official right-aligned utilities list seat that BOTH supported
   // families declare (0.1.2-rc.1 — the family the live deployment runs — and
