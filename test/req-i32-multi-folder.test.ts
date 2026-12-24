@@ -403,6 +403,40 @@ test('REQ-I32: concurrent confirms serialize and each commits only its own creat
   ])
 })
 
+test('REQ-I32: committing new defaults refreshes a reused blank that only auto-inherited', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const store = storeAt(dir)
+  const primary = localKey(dir, 'primary')
+  const oldExtra = localKey(dir, 'old-extra')
+  const newExtra = localKey(dir, 'new-extra')
+  store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
+  assert.deepEqual(store.inheritWorkspaceDefaults('blank-s', primary).map(item => item.id), ['sw-old'])
+
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }], 'op-blank')
+  store.commitStagedWorkspaceDefaults('op-blank')
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-new'])
+  assert.deepEqual(store.listFor('blank-s').map(item => item.id), ['sw-new'])
+  assert.deepEqual(store.inheritWorkspaceDefaults('blank-s', primary).map(item => item.id), ['sw-new'])
+})
+
+test('REQ-I32: committing new defaults does not overwrite a session with explicit sides', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const store = storeAt(dir)
+  const primary = localKey(dir, 'primary')
+  const oldExtra = localKey(dir, 'old-extra')
+  const newExtra = localKey(dir, 'new-extra')
+  const explicit = localKey(dir, 'explicit')
+  store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
+  store.inheritWorkspaceDefaults('sess-user', primary)
+  store.attach('sess-user', { id: 'sw-explicit', kind: 'local', path: explicit })
+  store.inheritWorkspaceDefaults('sess-cleared', primary)
+  assert.equal(store.detach('sess-cleared', oldExtra), true)
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }], 'op-explicit-keep')
+  store.commitStagedWorkspaceDefaults('op-explicit-keep')
+  assert.deepEqual(store.listFor('sess-user').map(item => item.id), ['sw-old', 'sw-explicit'])
+  assert.deepEqual(store.listFor('sess-cleared'), [])
+})
+
 test('REQ-I32: inherit after a staged confirm does not overwrite a session that already has sides', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
   const store = storeAt(dir)

@@ -78,6 +78,8 @@ export interface SideWorkspacesFile {
   pendingOperations?: Record<string, PendingWorkspaceDefaults>
   /** REQ-I32: session ids that already inherited (or explicitly attached). */
   seeded?: string[]
+  /** REQ-I32: sessions whose sides came only from auto-inherit, keyed by workspace. */
+  inheritedSessions?: Record<string, string>
 }
 
 /** How long an abandoned staged operation is kept before leak cleanup (REQ-I32). */
@@ -382,13 +384,15 @@ export function loadSideWorkspaces(file: string, warn: (message: string) => void
   workspaces: Map<string, string[]>
   pendingOperations: Map<string, PendingWorkspaceDefaults>
   seeded: Set<string>
+  inheritedSessions: Map<string, string>
 } {
   const roots = new Map<string, SideWorkspaceItem>()
   const sessions = new Map<string, string[]>()
   const workspaces = new Map<string, string[]>()
   const pendingOperations = new Map<string, PendingWorkspaceDefaults>()
   const seeded = new Set<string>()
-  if (!existsSync(file)) return { roots, sessions, workspaces, pendingOperations, seeded }
+  const inheritedSessions = new Map<string, string>()
+  if (!existsSync(file)) return { roots, sessions, workspaces, pendingOperations, seeded, inheritedSessions }
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<SideWorkspacesFile>
     if (typeof parsed.roots === 'object' && parsed.roots !== null) {
@@ -433,10 +437,18 @@ export function loadSideWorkspaces(file: string, warn: (message: string) => void
         seeded.add(sessionId.trim())
       }
     }
+    if (typeof parsed.inheritedSessions === 'object' && parsed.inheritedSessions !== null) {
+      for (const [sessionId, workspacePath] of Object.entries(parsed.inheritedSessions)) {
+        if (typeof sessionId !== 'string' || sessionId.trim() === '' || typeof workspacePath !== 'string') continue
+        const workspaceKey = normalizeWorkspaceKey(workspacePath)
+        if (workspaceKey === null) continue
+        inheritedSessions.set(sessionId.trim(), workspaceKey)
+      }
+    }
   } catch (error) {
     warn(`dsw: cannot read side-workspace state ${file}: ${error instanceof Error ? error.message : String(error)}`)
   }
-  return { roots, sessions, workspaces, pendingOperations, seeded }
+  return { roots, sessions, workspaces, pendingOperations, seeded, inheritedSessions }
 }
 
 /** New stable side-workspace id (timestamp + random, like the temp machine ids). */
@@ -456,6 +468,7 @@ export class SessionSideWorkspaceStore extends Service {
   private readonly workspaces = new Map<string, string[]>()
   private readonly pendingOperations = new Map<string, PendingWorkspaceDefaults>()
   private readonly seeded = new Set<string>()
+  private readonly inheritedSessions = new Map<string, string>()
   private readonly now: () => number
   private readonly pendingTtlMs: number
 
@@ -470,6 +483,7 @@ export class SessionSideWorkspaceStore extends Service {
     for (const [workspaceKey, keys] of state.workspaces) this.workspaces.set(workspaceKey, keys)
     for (const [operationId, pending] of state.pendingOperations) this.pendingOperations.set(operationId, pending)
     for (const sessionId of state.seeded) this.seeded.add(sessionId)
+    for (const [sessionId, workspaceKey] of state.inheritedSessions) this.inheritedSessions.set(sessionId, workspaceKey)
   }
 
   /** The physical state file (tests/displays). */
@@ -550,6 +564,7 @@ export class SessionSideWorkspaceStore extends Service {
     list.push(rootKey)
     this.sessions.set(sid, list)
     this.seeded.add(sid)
+    this.inheritedSessions.delete(sid)
     void this.persist()
     return item
   }
@@ -565,6 +580,7 @@ export class SessionSideWorkspaceStore extends Service {
     if (remaining.length === 0) this.sessions.delete(sid)
     else this.sessions.set(sid, remaining)
     this.seeded.add(sid)
+    this.inheritedSessions.delete(sid)
     this.dropRootIfUnreferenced(rootKey)
     void this.persist()
     return true
@@ -588,6 +604,7 @@ export class SessionSideWorkspaceStore extends Service {
     const keys = this.upsertDefaultFolders(workspaceKey, folders)
     this.dropOperationsForWorkspace(workspaceKey)
     this.replaceLiveDefaults(workspaceKey, keys)
+    this.refreshInheritedSessions(workspaceKey, keys)
     void this.persist()
     return this.listWorkspaceDefaults(workspacePath)
   }
@@ -632,11 +649,12 @@ export class SessionSideWorkspaceStore extends Service {
     if (pending === undefined) return []
     this.pendingOperations.delete(id)
     this.replaceLiveDefaults(pending.workspaceKey, pending.keys)
+    this.refreshInheritedSessions(pending.workspaceKey, pending.keys)
     const sid = (sessionId ?? '').trim()
-    if (sid !== '') {
-      if (pending.keys.length === 0) this.sessions.delete(sid)
-      else this.sessions.set(sid, [...pending.keys])
-      this.seeded.add(sid)
+    if (sid !== '' && this.inheritedSessions.get(sid) === pending.workspaceKey) {
+      this.applyInheritedKeys(sid, pending.workspaceKey, pending.keys)
+    } else if (sid !== '' && !this.seeded.has(sid) && (this.sessions.get(sid) ?? []).length === 0) {
+      this.applyInheritedKeys(sid, pending.workspaceKey, pending.keys)
     }
     void this.persist()
     return this.itemsOf(pending.keys)
@@ -656,7 +674,7 @@ export class SessionSideWorkspaceStore extends Service {
     this.seeded.add(sid)
     const workspaceKey = normalizeWorkspaceKey(workspacePath)
     const defaults = workspaceKey === null ? [] : (this.workspaces.get(workspaceKey) ?? [])
-    if (defaults.length > 0) this.sessions.set(sid, [...defaults])
+    if (workspaceKey !== null) this.applyInheritedKeys(sid, workspaceKey, defaults)
     void this.persist()
     return this.listFor(sid)
   }
@@ -695,6 +713,7 @@ export class SessionSideWorkspaceStore extends Service {
         workspaces,
         pendingOperations,
         seeded: [...this.seeded],
+        inheritedSessions: Object.fromEntries(this.inheritedSessions),
       }, null, 2) + '\n', 'utf8')
     } catch (error) {
       // Honest surface: log the failure, keep the in-memory state authoritative.
@@ -791,6 +810,24 @@ export class SessionSideWorkspaceStore extends Service {
       if (pending.workspaceKey !== workspaceKey) continue
       this.pendingOperations.delete(operationId)
       for (const rootKey of pending.keys) this.dropRootIfUnreferenced(rootKey)
+    }
+  }
+
+  /** Record that this session's sides are only the workspace's auto-inherited defaults. */
+  private applyInheritedKeys(sessionId: string, workspaceKey: string, keys: readonly string[]): void {
+    const previous = this.sessions.get(sessionId) ?? []
+    if (keys.length === 0) this.sessions.delete(sessionId)
+    else this.sessions.set(sessionId, [...keys])
+    this.seeded.add(sessionId)
+    this.inheritedSessions.set(sessionId, workspaceKey)
+    for (const rootKey of previous) this.dropRootIfUnreferenced(rootKey)
+  }
+
+  /** Refresh sessions that still carry only auto-inherited defaults for this workspace. */
+  private refreshInheritedSessions(workspaceKey: string, keys: readonly string[]): void {
+    for (const [sessionId, inheritedKey] of [...this.inheritedSessions]) {
+      if (inheritedKey !== workspaceKey) continue
+      this.applyInheritedKeys(sessionId, workspaceKey, keys)
     }
   }
 }
