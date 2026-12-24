@@ -437,6 +437,81 @@ test('REQ-I32: committing new defaults does not overwrite a session with explici
   assert.deepEqual(store.listFor('sess-cleared'), [])
 })
 
+test('REQ-I32 A: a failed host create aborts the staged list and later sessions keep the old defaults', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const store = storeAt(dir)
+  const primary = localKey(dir, 'main')
+  const extraA = localKey(dir, 'extra-a')
+  const gone = localKey(dir, 'gone')
+  store.setWorkspaceDefaults(primary, [{ id: 'sw-a', kind: 'local', path: extraA }])
+
+  const calls: string[] = []
+  await assert.rejects(
+    () => deliverMultiFolderWorkspace(
+      { id: 'p', kind: 'local', path: primary, label: 'main' },
+      [{ id: 'e', kind: 'local', path: gone, label: 'gone' }],
+      {
+        routeRemote: async () => '',
+        stageDefaults: async (workspacePath, extras, operationId) => {
+          calls.push(`stage:${operationId}`)
+          store.stageWorkspaceDefaults(workspacePath, extras.map(folder => ({
+            kind: folder.kind, path: folder.path, label: folder.label,
+          })), operationId)
+        },
+        abortDefaults: async (operationId) => {
+          calls.push(`abort:${operationId}`)
+          store.abortStagedWorkspaceDefaults(operationId)
+        },
+        commitDefaults: async (operationId) => {
+          calls.push(`commit:${operationId}`)
+          store.commitStagedWorkspaceDefaults(operationId)
+        },
+        createWorkspace: async () => {
+          calls.push('create')
+          throw new Error('workspace create aborted')
+        },
+        pick: () => { calls.push('pick') },
+        allocateOperationId: () => 'op-a',
+      },
+    ),
+    /workspace create aborted/,
+  )
+  assert.deepEqual(calls, ['stage:op-a', 'create', 'abort:op-a'])
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-a'])
+  assert.deepEqual(store.inheritWorkspaceDefaults('sess-after-fail', primary).map(item => item.id), ['sw-a'])
+  assert.equal(store.listFor('sess-after-fail').some(item => item.rootKey === gone), false)
+})
+
+test('REQ-I32 B: a successful create writes defaults and refreshes a reused blank that inherited none', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const store = storeAt(dir)
+  const primary = localKey(dir, 'late')
+  const extraB = localKey(dir, 'extra-b')
+  // Single-folder open: the blank session is seeded with no side dirs.
+  assert.deepEqual(store.inheritWorkspaceDefaults('blank-late', primary), [])
+
+  await deliverMultiFolderWorkspace(
+    { id: 'p', kind: 'local', path: primary, label: 'late' },
+    [{ id: 'e', kind: 'local', path: extraB, label: 'extra-b' }],
+    {
+      routeRemote: async () => '',
+      stageDefaults: async (workspacePath, extras, operationId) => {
+        store.stageWorkspaceDefaults(workspacePath, extras.map(folder => ({
+          kind: folder.kind, path: folder.path, label: folder.label,
+        })), operationId)
+      },
+      abortDefaults: async (operationId) => { store.abortStagedWorkspaceDefaults(operationId) },
+      commitDefaults: async (operationId) => { store.commitStagedWorkspaceDefaults(operationId) },
+      createWorkspace: async () => ({ workspaceId: 'ws-late' }),
+      pick: () => {},
+      allocateOperationId: () => 'op-b',
+    },
+  )
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.rootKey), [extraB])
+  assert.deepEqual(store.listFor('blank-late').map(item => item.rootKey), [extraB])
+  assert.deepEqual(store.inheritWorkspaceDefaults('blank-late', primary).map(item => item.rootKey), [extraB])
+})
+
 test('REQ-I32: inherit after a staged confirm does not overwrite a session that already has sides', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
   const store = storeAt(dir)
