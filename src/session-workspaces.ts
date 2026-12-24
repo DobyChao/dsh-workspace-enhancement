@@ -18,6 +18,9 @@
  * - `workspaces`: workspaceKey → ordered rootKey list of that workspace's
  *   DEFAULT side directories (REQ-I32). A new session whose cwd names the
  *   workspace inherits the list when it has no explicit attachments yet;
+ * - `pendingWorkspaces`: staged defaults that are not live yet. The picker
+ *   writes these before `onPicked`; the first new session commits them.
+ *   A failed create leaves the live `workspaces` map untouched;
  * - `seeded`: session ids that already went through inheritance (or an
  *   explicit attach), so clearing every side root does not re-seed.
  *
@@ -71,8 +74,19 @@ export interface SideWorkspacesFile {
   sessions: Record<string, string[]>
   /** REQ-I32: workspaceKey → default side-root keys. */
   workspaces?: Record<string, string[]>
+  /** REQ-I32: staged defaults waiting for the first successful session. */
+  pendingWorkspaces?: Record<string, { keys: string[]; stagedAt: number }>
   /** REQ-I32: session ids that already inherited (or explicitly attached). */
   seeded?: string[]
+}
+
+/** How long a staged default list stays eligible to commit (REQ-I32). */
+export const WORKSPACE_DEFAULTS_PENDING_TTL_MS = 120_000
+
+/** One staged workspace-default record. */
+export interface PendingWorkspaceDefaults {
+  keys: string[]
+  stagedAt: number
 }
 
 /** Default state file path: `<dsh home>/dsw-session-workspaces.json`. */
@@ -365,13 +379,15 @@ export function loadSideWorkspaces(file: string, warn: (message: string) => void
   roots: Map<string, SideWorkspaceItem>
   sessions: Map<string, string[]>
   workspaces: Map<string, string[]>
+  pendingWorkspaces: Map<string, PendingWorkspaceDefaults>
   seeded: Set<string>
 } {
   const roots = new Map<string, SideWorkspaceItem>()
   const sessions = new Map<string, string[]>()
   const workspaces = new Map<string, string[]>()
+  const pendingWorkspaces = new Map<string, PendingWorkspaceDefaults>()
   const seeded = new Set<string>()
-  if (!existsSync(file)) return { roots, sessions, workspaces, seeded }
+  if (!existsSync(file)) return { roots, sessions, workspaces, pendingWorkspaces, seeded }
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<SideWorkspacesFile>
     if (typeof parsed.roots === 'object' && parsed.roots !== null) {
@@ -398,6 +414,16 @@ export function loadSideWorkspaces(file: string, warn: (message: string) => void
         if (keys.length > 0) workspaces.set(workspaceKey, keys)
       }
     }
+    if (typeof parsed.pendingWorkspaces === 'object' && parsed.pendingWorkspaces !== null) {
+      for (const [workspacePath, raw] of Object.entries(parsed.pendingWorkspaces)) {
+        const workspaceKey = normalizeWorkspaceKey(workspacePath)
+        if (workspaceKey === null || typeof raw !== 'object' || raw === null) continue
+        const record = raw as { keys?: unknown; stagedAt?: unknown }
+        if (typeof record.stagedAt !== 'number' || !Number.isFinite(record.stagedAt)) continue
+        const keys = canonicalRootKeyList(record.keys, roots).filter(key => key !== workspaceKey)
+        pendingWorkspaces.set(workspaceKey, { keys, stagedAt: record.stagedAt })
+      }
+    }
     if (Array.isArray(parsed.seeded)) {
       for (const sessionId of parsed.seeded) {
         if (typeof sessionId !== 'string' || sessionId.trim() === '') continue
@@ -407,7 +433,7 @@ export function loadSideWorkspaces(file: string, warn: (message: string) => void
   } catch (error) {
     warn(`dsw: cannot read side-workspace state ${file}: ${error instanceof Error ? error.message : String(error)}`)
   }
-  return { roots, sessions, workspaces, seeded }
+  return { roots, sessions, workspaces, pendingWorkspaces, seeded }
 }
 
 /** New stable side-workspace id (timestamp + random, like the temp machine ids). */
@@ -425,15 +451,21 @@ export class SessionSideWorkspaceStore extends Service {
   private readonly roots = new Map<string, SideWorkspaceItem>()
   private readonly sessions = new Map<string, string[]>()
   private readonly workspaces = new Map<string, string[]>()
+  private readonly pendingWorkspaces = new Map<string, PendingWorkspaceDefaults>()
   private readonly seeded = new Set<string>()
+  private readonly now: () => number
+  private readonly pendingTtlMs: number
 
-  constructor(ctx: Context, opts?: { file?: string }) {
+  constructor(ctx: Context, opts?: { file?: string; now?: () => number; pendingTtlMs?: number }) {
     super(ctx, 'sideWorkspaces')
     this.file = opts?.file ?? defaultSideWorkspacesFile()
+    this.now = opts?.now ?? Date.now
+    this.pendingTtlMs = opts?.pendingTtlMs ?? WORKSPACE_DEFAULTS_PENDING_TTL_MS
     const state = loadSideWorkspaces(this.file, message => this.ctx.logger.warn(message))
     for (const [key, item] of state.roots) this.roots.set(key, item)
     for (const [sessionId, keys] of state.sessions) this.sessions.set(sessionId, keys)
     for (const [workspaceKey, keys] of state.workspaces) this.workspaces.set(workspaceKey, keys)
+    for (const [workspaceKey, pending] of state.pendingWorkspaces) this.pendingWorkspaces.set(workspaceKey, pending)
     for (const sessionId of state.seeded) this.seeded.add(sessionId)
   }
 
@@ -549,11 +581,136 @@ export class SessionSideWorkspaceStore extends Service {
    * any folder cannot name a root.
    */
   setWorkspaceDefaults(workspacePath: string, folders: readonly SideWorkspaceInput[]): SideWorkspaceItem[] {
-    const t = hostLocaleOf(this.ctx).t
+    const workspaceKey = this.requireWorkspaceKey(workspacePath)
+    const keys = this.upsertDefaultFolders(workspaceKey, folders)
+    this.pendingWorkspaces.delete(workspaceKey)
+    this.replaceLiveDefaults(workspaceKey, keys)
+    void this.persist()
+    return this.listWorkspaceDefaults(workspacePath)
+  }
+
+  /**
+   * REQ-I32: stage default side directories without replacing the live list.
+   * The picker calls this after the primary path is routable and before
+   * `onPicked`. A later failed create leaves the previous live defaults.
+   */
+  stageWorkspaceDefaults(workspacePath: string, folders: readonly SideWorkspaceInput[]): SideWorkspaceItem[] {
+    const workspaceKey = this.requireWorkspaceKey(workspacePath)
+    this.dropStalePending()
+    const previousPending = this.pendingWorkspaces.get(workspaceKey)?.keys ?? []
+    const keys = this.upsertDefaultFolders(workspaceKey, folders)
+    this.pendingWorkspaces.set(workspaceKey, { keys, stagedAt: this.now() })
+    for (const rootKey of previousPending) this.dropRootIfUnreferenced(rootKey)
+    void this.persist()
+    return this.itemsOf(keys)
+  }
+
+  /** Drop a staged default list and keep the live workspace defaults. */
+  abortStagedWorkspaceDefaults(workspacePath: string): boolean {
+    const workspaceKey = normalizeWorkspaceKey(workspacePath)
+    if (workspaceKey === null) return false
+    const pending = this.pendingWorkspaces.get(workspaceKey)
+    if (pending === undefined) return false
+    this.pendingWorkspaces.delete(workspaceKey)
+    for (const rootKey of pending.keys) this.dropRootIfUnreferenced(rootKey)
+    void this.persist()
+    return true
+  }
+
+  /**
+   * REQ-I32: copy a workspace's default side directories into a session that
+   * has no explicit attachments yet. A session that already lists side roots
+   * is left untouched. After the first attempt the session is marked seeded,
+   * so detaching every inherited root does not bring the defaults back.
+   */
+  inheritWorkspaceDefaults(sessionId: string, workspacePath: string): SideWorkspaceItem[] {
+    const sid = sessionId.trim()
+    if (sid === '') return []
+    if ((this.sessions.get(sid) ?? []).length > 0) return this.listFor(sid)
+    if (this.seeded.has(sid)) return this.listFor(sid)
+    this.seeded.add(sid)
+    const workspaceKey = normalizeWorkspaceKey(workspacePath)
+    if (workspaceKey !== null) this.commitFreshPending(workspaceKey)
+    const defaults = workspaceKey === null ? [] : (this.workspaces.get(workspaceKey) ?? [])
+    if (defaults.length > 0) this.sessions.set(sid, [...defaults])
+    void this.persist()
+    return this.listFor(sid)
+  }
+
+  /** Update a root's presentation field (undefined keeps the value). */
+  update(rootKey: string, patch: { label?: string }): boolean {
+    const item = this.roots.get(rootKey)
+    if (item === undefined) return false
+    this.roots.set(rootKey, {
+      ...item,
+      ...(patch.label !== undefined && patch.label.trim() !== '' ? { label: patch.label.trim() } : {}),
+    })
+    void this.persist()
+    return true
+  }
+
+  /** Persist (mkdir -p first; a failed write warns and never crashes the caller). */
+  persist(): void {
+    const roots: Record<string, SideWorkspaceItem> = {}
+    for (const [key, item] of this.roots) roots[key] = item
+    const sessions: Record<string, string[]> = {}
+    for (const [sessionId, keys] of this.sessions) sessions[sessionId] = keys
+    const workspaces: Record<string, string[]> = {}
+    for (const [workspaceKey, keys] of this.workspaces) workspaces[workspaceKey] = keys
+    const pendingWorkspaces: Record<string, PendingWorkspaceDefaults> = {}
+    for (const [workspaceKey, pending] of this.pendingWorkspaces) pendingWorkspaces[workspaceKey] = pending
+    try {
+      mkdirSync(dirname(this.file), { recursive: true })
+    } catch {
+      // A read-only home must not crash the session; the write below surfaces it.
+    }
+    try {
+      writeFileSync(this.file, JSON.stringify({
+        roots,
+        sessions,
+        workspaces,
+        pendingWorkspaces,
+        seeded: [...this.seeded],
+      }, null, 2) + '\n', 'utf8')
+    } catch (error) {
+      // Honest surface: log the failure, keep the in-memory state authoritative.
+      this.ctx.logger.warn(`dsw: cannot persist side-workspace state ${this.file}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** Resolve an ordered rootKey list onto stored records. */
+  private itemsOf(keys: readonly string[]): SideWorkspaceItem[] {
+    const seen = new Set<string>()
+    const items: SideWorkspaceItem[] = []
+    for (const key of keys) {
+      const item = this.roots.get(key)
+      if (item === undefined || seen.has(key)) continue
+      seen.add(key)
+      items.push(item)
+    }
+    return items
+  }
+
+  /** Drop a root record when neither a session nor a workspace default names it. */
+  private dropRootIfUnreferenced(rootKey: string): void {
+    const sessionHolds = [...this.sessions.values()].some(keys => keys.includes(rootKey))
+    const workspaceHolds = [...this.workspaces.values()].some(keys => keys.includes(rootKey))
+    const pendingHolds = [...this.pendingWorkspaces.values()].some(pending => pending.keys.includes(rootKey))
+    if (!sessionHolds && !workspaceHolds && !pendingHolds) this.roots.delete(rootKey)
+  }
+
+  private requireWorkspaceKey(workspacePath: string): string {
     const workspaceKey = normalizeWorkspaceKey(workspacePath)
     if (workspaceKey === null) {
+      const t = hostLocaleOf(this.ctx).t
       throw new Error(`dsw: ${t('rpc.workspacePathInvalid', { path: JSON.stringify(workspacePath) })}`)
     }
+    return workspaceKey
+  }
+
+  /** Validate folders and upsert their root records; skip the primary itself. */
+  private upsertDefaultFolders(workspaceKey: string, folders: readonly SideWorkspaceInput[]): string[] {
+    const t = hostLocaleOf(this.ctx).t
     const keys: string[] = []
     for (const input of folders) {
       if (input.kind !== 'local' && input.kind !== 'remote') {
@@ -583,89 +740,38 @@ export class SessionSideWorkspaceStore extends Service {
       this.roots.set(rootKey, item)
       keys.push(rootKey)
     }
+    return keys
+  }
+
+  private replaceLiveDefaults(workspaceKey: string, keys: readonly string[]): void {
     const previous = this.workspaces.get(workspaceKey) ?? []
     if (keys.length === 0) this.workspaces.delete(workspaceKey)
-    else this.workspaces.set(workspaceKey, keys)
+    else this.workspaces.set(workspaceKey, [...keys])
     for (const rootKey of previous) this.dropRootIfUnreferenced(rootKey)
-    void this.persist()
-    return this.listWorkspaceDefaults(workspacePath)
   }
 
-  /**
-   * REQ-I32: copy a workspace's default side directories into a session that
-   * has no explicit attachments yet. A session that already lists side roots
-   * is left untouched. After the first attempt the session is marked seeded,
-   * so detaching every inherited root does not bring the defaults back.
-   */
-  inheritWorkspaceDefaults(sessionId: string, workspacePath: string): SideWorkspaceItem[] {
-    const sid = sessionId.trim()
-    if (sid === '') return []
-    if ((this.sessions.get(sid) ?? []).length > 0) return this.listFor(sid)
-    if (this.seeded.has(sid)) return this.listFor(sid)
-    this.seeded.add(sid)
-    const workspaceKey = normalizeWorkspaceKey(workspacePath)
-    const defaults = workspaceKey === null ? [] : (this.workspaces.get(workspaceKey) ?? [])
-    if (defaults.length > 0) this.sessions.set(sid, [...defaults])
-    void this.persist()
-    return this.listFor(sid)
+  private pendingIsFresh(pending: PendingWorkspaceDefaults): boolean {
+    return this.now() - pending.stagedAt <= this.pendingTtlMs
   }
 
-  /** Update a root's presentation field (undefined keeps the value). */
-  update(rootKey: string, patch: { label?: string }): boolean {
-    const item = this.roots.get(rootKey)
-    if (item === undefined) return false
-    this.roots.set(rootKey, {
-      ...item,
-      ...(patch.label !== undefined && patch.label.trim() !== '' ? { label: patch.label.trim() } : {}),
-    })
-    void this.persist()
-    return true
-  }
-
-  /** Persist (mkdir -p first; a failed write warns and never crashes the caller). */
-  persist(): void {
-    const roots: Record<string, SideWorkspaceItem> = {}
-    for (const [key, item] of this.roots) roots[key] = item
-    const sessions: Record<string, string[]> = {}
-    for (const [sessionId, keys] of this.sessions) sessions[sessionId] = keys
-    const workspaces: Record<string, string[]> = {}
-    for (const [workspaceKey, keys] of this.workspaces) workspaces[workspaceKey] = keys
-    try {
-      mkdirSync(dirname(this.file), { recursive: true })
-    } catch {
-      // A read-only home must not crash the session; the write below surfaces it.
-    }
-    try {
-      writeFileSync(this.file, JSON.stringify({
-        roots,
-        sessions,
-        workspaces,
-        seeded: [...this.seeded],
-      }, null, 2) + '\n', 'utf8')
-    } catch (error) {
-      // Honest surface: log the failure, keep the in-memory state authoritative.
-      this.ctx.logger.warn(`dsw: cannot persist side-workspace state ${this.file}: ${error instanceof Error ? error.message : String(error)}`)
+  private dropStalePending(): void {
+    for (const [workspaceKey, pending] of [...this.pendingWorkspaces]) {
+      if (this.pendingIsFresh(pending)) continue
+      this.pendingWorkspaces.delete(workspaceKey)
+      for (const rootKey of pending.keys) this.dropRootIfUnreferenced(rootKey)
     }
   }
 
-  /** Resolve an ordered rootKey list onto stored records. */
-  private itemsOf(keys: readonly string[]): SideWorkspaceItem[] {
-    const seen = new Set<string>()
-    const items: SideWorkspaceItem[] = []
-    for (const key of keys) {
-      const item = this.roots.get(key)
-      if (item === undefined || seen.has(key)) continue
-      seen.add(key)
-      items.push(item)
+  /** Promote a fresh staged list to the live defaults; drop a stale one. */
+  private commitFreshPending(workspaceKey: string): void {
+    const pending = this.pendingWorkspaces.get(workspaceKey)
+    if (pending === undefined) return
+    this.pendingWorkspaces.delete(workspaceKey)
+    if (!this.pendingIsFresh(pending)) {
+      for (const rootKey of pending.keys) this.dropRootIfUnreferenced(rootKey)
+      return
     }
-    return items
-  }
-
-  /** Drop a root record when neither a session nor a workspace default names it. */
-  private dropRootIfUnreferenced(rootKey: string): void {
-    const sessionHolds = [...this.sessions.values()].some(keys => keys.includes(rootKey))
-    const workspaceHolds = [...this.workspaces.values()].some(keys => keys.includes(rootKey))
-    if (!sessionHolds && !workspaceHolds) this.roots.delete(rootKey)
+    this.replaceLiveDefaults(workspaceKey, pending.keys)
   }
 }
 

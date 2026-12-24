@@ -28,6 +28,8 @@ import {
   sourceFolderOf,
 } from '../src/client/multi-folder.ts'
 import { sessionWorkspaceContextOf } from '../src/session-remote-context.ts'
+import { deliverMultiFolderWorkspace } from '../src/client/multi-folder-confirm.ts'
+import type { SourceFolder } from '../src/client/multi-folder.ts'
 
 function localKey(...parts: string[]): string {
   const key = normalizeSideRootKey('local', join(...parts))
@@ -168,4 +170,114 @@ test('REQ-I32: picker multi-folder state adds, dedupes, re-primaries, and lists 
   assert.equal(primaryFolderOf(state)?.path, local.path)
   state = removeSourceFolder(state, local.id)
   assert.equal(canConfirmMultiFolder(state), false)
+})
+
+test('REQ-I32: staging defaults does not replace the live list until a new session inherits', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const store = storeAt(dir)
+  const primary = localKey(dir, 'primary')
+  const oldExtra = localKey(dir, 'old-extra')
+  const newExtra = localKey(dir, 'new-extra')
+  store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
+
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }])
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
+
+  const inherited = store.inheritWorkspaceDefaults('sess-commit', primary)
+  assert.deepEqual(inherited.map(item => item.id), ['sw-new'])
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-new'])
+})
+
+test('REQ-I32: aborting a staged list keeps the previous live defaults', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const store = storeAt(dir)
+  const primary = localKey(dir, 'primary')
+  const oldExtra = localKey(dir, 'old-extra')
+  const newExtra = localKey(dir, 'new-extra')
+  store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }])
+  assert.equal(store.abortStagedWorkspaceDefaults(primary), true)
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
+  assert.deepEqual(store.inheritWorkspaceDefaults('sess-after-abort', primary).map(item => item.id), ['sw-old'])
+})
+
+test('REQ-I32: a stale staged list is dropped and does not replace live defaults', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  let now = 1_000
+  const store = new SessionSideWorkspaceStore(new Context(), {
+    file: join(dir, 'state.json'),
+    now: () => now,
+    pendingTtlMs: 50,
+  })
+  const primary = localKey(dir, 'primary')
+  const oldExtra = localKey(dir, 'old-extra')
+  const newExtra = localKey(dir, 'new-extra')
+  store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }])
+  now = 1_000 + 51
+  assert.deepEqual(store.inheritWorkspaceDefaults('sess-stale', primary).map(item => item.id), ['sw-old'])
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
+})
+
+test('REQ-I32: confirm routes the remote primary before staging, and a route failure never stages', async () => {
+  const primary: SourceFolder = {
+    id: 'p', kind: 'remote', path: 'ssh://c1/srv/work', label: 'work', connectionId: 'c1',
+  }
+  const extra: SourceFolder = {
+    id: 'e', kind: 'remote', path: 'ssh://c1/srv/new-extra', label: 'new-extra', connectionId: 'c1',
+  }
+  const calls: string[] = []
+  await assert.rejects(
+    () => deliverMultiFolderWorkspace(primary, [extra], {
+      routeRemote: async () => {
+        calls.push('route')
+        throw new Error('placeholder mkdir failed')
+      },
+      stageDefaults: async () => { calls.push('stage') },
+      abortDefaults: async () => { calls.push('abort') },
+      pick: () => { calls.push('pick') },
+    }),
+    /placeholder mkdir failed/,
+  )
+  assert.deepEqual(calls, ['route'])
+})
+
+test('REQ-I32: a successful confirm stages extras then picks the routed cwd', async () => {
+  const primary: SourceFolder = {
+    id: 'p', kind: 'remote', path: 'ssh://c1/srv/work', label: 'work', connectionId: 'c1',
+  }
+  const extra: SourceFolder = {
+    id: 'e', kind: 'local', path: '/tmp/new-extra', label: 'new-extra',
+  }
+  const calls: string[] = []
+  await deliverMultiFolderWorkspace(primary, [extra], {
+    routeRemote: async (id, posixPath) => {
+      calls.push(`route:${id}:${posixPath}`)
+      return '/dsh/dsw-routes/c1/srv/work'
+    },
+    stageDefaults: async (workspacePath, extras) => {
+      calls.push(`stage:${workspacePath}:${extras.map(folder => folder.path).join(',')}`)
+    },
+    abortDefaults: async () => { calls.push('abort') },
+    pick: (path) => { calls.push(`pick:${path}`) },
+  })
+  assert.deepEqual(calls, [
+    'route:c1:/srv/work',
+    'stage:ssh://c1/srv/work:/tmp/new-extra',
+    'pick:/dsh/dsw-routes/c1/srv/work',
+  ])
+})
+
+test('REQ-I32: inherit after a staged confirm does not overwrite a session that already has sides', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsw-i32-'))
+  const store = storeAt(dir)
+  const primary = localKey(dir, 'primary')
+  const oldExtra = localKey(dir, 'old-extra')
+  const newExtra = localKey(dir, 'new-extra')
+  const explicit = localKey(dir, 'explicit')
+  store.setWorkspaceDefaults(primary, [{ id: 'sw-old', kind: 'local', path: oldExtra }])
+  store.attach('sess-explicit', { id: 'sw-explicit', kind: 'local', path: explicit })
+  store.stageWorkspaceDefaults(primary, [{ id: 'sw-new', kind: 'local', path: newExtra }])
+  assert.deepEqual(store.inheritWorkspaceDefaults('sess-explicit', primary).map(item => item.id), ['sw-explicit'])
+  assert.deepEqual(store.listWorkspaceDefaults(primary).map(item => item.id), ['sw-old'])
 })

@@ -32,6 +32,7 @@ import {
   sourceFolderOf,
   type MultiFolderState,
 } from './multi-folder.ts'
+import { deliverMultiFolderWorkspace } from './multi-folder-confirm.ts'
 import {
   AlertIcon,
   CheckIcon,
@@ -465,32 +466,34 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
     }
   }
 
-  /** Persist extra source folders, then hand the primary path to the host. */
+  /** Route the primary if needed, stage extras, then hand the path to the host. */
   const confirmMultiFolder = async (): Promise<void> => {
     const primary = primaryFolderOf(multi)
     if (primary === undefined || multiBusy) return
     setMultiBusy(true)
     try {
-      const extras = extraFoldersOf(multi)
-      if (extras.length > 0) {
-        unwrap(await rpc('workspace.sides.set', {
-          workspacePath: primary.path,
-          folders: extras.map(folder => ({
-            kind: folder.kind,
-            path: folder.path,
-            label: folder.label,
-          })),
-        }), t('rpc.workspaceSidesFolders'))
-      }
-      if (primary.kind === 'local') {
-        onPicked(primary.path)
-        return
-      }
-      const connectionId = primary.connectionId ?? ''
-      const prefix = `ssh://${connectionId}`
-      const posixPath = primary.path.startsWith(prefix) ? primary.path.slice(prefix.length) : ''
-      if (connectionId === '' || posixPath === '') throw new Error(t('flow.route.empty'))
-      await openRemotePath(connectionId, posixPath.startsWith('/') ? posixPath : `/${posixPath}`)
+      await deliverMultiFolderWorkspace(primary, extraFoldersOf(multi), {
+        routeRemote: async (id, posixPath) => {
+          const routed = unwrap(await rpc('session.route', { id, path: posixPath }), t('rpc.sessionRoute'))
+          const cwd = isRecord(routed) && typeof routed.cwd === 'string' ? routed.cwd : ''
+          if (cwd === '') throw new Error(t('flow.route.empty'))
+          return cwd
+        },
+        stageDefaults: async (workspacePath, extras) => {
+          unwrap(await rpc('workspace.sides.stage', {
+            workspacePath,
+            folders: extras.map(folder => ({
+              kind: folder.kind,
+              path: folder.path,
+              label: folder.label,
+            })),
+          }), t('rpc.workspaceSidesFolders'))
+        },
+        abortDefaults: async (workspacePath) => {
+          await rpc('workspace.sides.abort', { workspacePath })
+        },
+        pick: onPicked,
+      })
     } catch (error) {
       setPane(previous => ({ ...previous, error: error instanceof Error ? error.message : String(error) }))
     } finally {
