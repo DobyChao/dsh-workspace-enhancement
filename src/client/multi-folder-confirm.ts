@@ -1,17 +1,21 @@
 /**
- * REQ-I32: confirm a multi-folder workspace without committing default side
- * directories until that create operation actually produces a session.
+ * REQ-I32: confirm a multi-folder workspace using the host
+ * `workspaces.create({ path })` promise as the success receipt.
  *
- * Remote primaries run `session.route` first. Staging is bound to a unique
- * operation id. Inherit never commits a staged list, so a failed host create
- * cannot let an unrelated later session overwrite the live defaults.
+ * `onPicked` is void and the host may fail the later open asynchronously, so
+ * a global session-list / cwd match cannot prove which create produced a
+ * session. Staging stays bound to one operation id. Live defaults change
+ * only after that create call resolves.
  * @module dsh-workspace-enhancement/client/multi-folder-confirm
  */
 
 import type { SourceFolder } from './multi-folder.ts'
 
-/** How long the picker waits for the host create to open a session. */
-export const CREATE_SESSION_WAIT_MS = 8_000
+/** Result of the host workspace create call, when the service returns one. */
+export interface WorkspaceCreateReceipt {
+  sessionId?: string
+  workspaceId?: string
+}
 
 /** Host/picker seats used by {@link deliverMultiFolderWorkspace}. */
 export interface MultiFolderConfirmSeats {
@@ -21,17 +25,15 @@ export interface MultiFolderConfirmSeats {
   stageDefaults(workspacePath: string, extras: readonly SourceFolder[], operationId: string): Promise<void>
   /** Drop one staged operation after a later failure. */
   abortDefaults(operationId: string): Promise<void>
-  /** Commit one staged operation after the create session exists. */
-  commitDefaults(operationId: string, sessionId: string): Promise<void>
-  /** Hand the primary path to the host (`onPicked`). */
-  pick(path: string): void
+  /** Commit one staged operation after `workspaces.create` succeeds. */
+  commitDefaults(operationId: string, sessionId?: string): Promise<void>
   /**
-   * Resolve the session opened by this create, or null when none appears.
-   * `pickedPath` is the cwd handed to `onPicked`.
+   * Register the primary path as a workspace. The resolved value is the
+   * success receipt for THIS call; a rejection means this create failed.
    */
-  waitForCreatedSession(pickedPath: string, previousSessionIds: readonly string[]): Promise<string | null>
-  /** Session ids known before `pick`, so the waiter can spot the new one. */
-  listSessionIds(): readonly string[]
+  createWorkspace(path: string): Promise<WorkspaceCreateReceipt>
+  /** Hand the primary path to the host (`onPicked`) so it can open the workspace. */
+  pick(path: string): void
   /** Allocate a unique create-operation id. */
   allocateOperationId(): string
 }
@@ -53,64 +55,72 @@ export function allocateWorkspaceCreateId(): string {
   return `wsc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
-/**
- * Whether a session cwd belongs to the path just handed to `onPicked`.
- * Remote creates adopt the placeholder cwd; local creates adopt the folder.
- */
-export function sessionCwdMatchesPicked(pickedPath: string, sessionCwd: string | undefined): boolean {
-  if (typeof sessionCwd !== 'string' || sessionCwd.trim() === '') return false
-  const picked = pickedPath.replace(/[/\\]+$/u, '')
-  const cwd = sessionCwd.replace(/[/\\]+$/u, '')
-  return cwd === picked
+/** Read an optional session id from a host create result. */
+export function sessionIdOfCreateReceipt(value: unknown): string | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.sessionId === 'string' && record.sessionId.trim() !== '') return record.sessionId.trim()
+  if (typeof record.session === 'object' && record.session !== null) {
+    const session = record.session as Record<string, unknown>
+    if (typeof session.id === 'string' && session.id.trim() !== '') return session.id.trim()
+  }
+  return undefined
+}
+
+/** Serialize multi-folder creates so two receipts cannot be confused. */
+let createChain: Promise<void> = Promise.resolve()
+
+function enqueueCreate<T>(task: () => Promise<T>): Promise<T> {
+  const run = createChain.then(task, task)
+  createChain = run.then(() => undefined, () => undefined)
+  return run
 }
 
 /**
- * Route (when needed), stage extras under a new operation id, pick the
- * primary, then commit only if that create opens a session. Any failure
- * after staging aborts that operation id and leaves live defaults alone.
+ * Route (when needed), stage extras, await `workspaces.create` for the
+ * primary path, then commit that operation and hand the path to the host.
+ * A rejected create aborts only this operation id.
  */
 export async function deliverMultiFolderWorkspace(
   primary: SourceFolder,
   extras: readonly SourceFolder[],
   seats: MultiFolderConfirmSeats,
 ): Promise<void> {
-  let pickedPath = primary.path
-  if (primary.kind === 'remote') {
-    const route = remotePrimaryPosixPath(primary)
-    if (route === null) throw new Error('remote primary is missing a connection route')
-    pickedPath = await seats.routeRemote(route.connectionId, route.posixPath)
-    if (pickedPath.trim() === '') throw new Error('remote primary route returned an empty cwd')
-  }
-  if (extras.length === 0) {
-    seats.pick(pickedPath)
-    return
-  }
-  const operationId = seats.allocateOperationId()
-  try {
-    await seats.stageDefaults(primary.path, extras, operationId)
-  } catch (error) {
-    try {
-      await seats.abortDefaults(operationId)
-    } catch {
-      // Abort is best-effort; the original staging error is the one to surface.
+  return enqueueCreate(async () => {
+    let pickedPath = primary.path
+    if (primary.kind === 'remote') {
+      const route = remotePrimaryPosixPath(primary)
+      if (route === null) throw new Error('remote primary is missing a connection route')
+      pickedPath = await seats.routeRemote(route.connectionId, route.posixPath)
+      if (pickedPath.trim() === '') throw new Error('remote primary route returned an empty cwd')
     }
-    throw error
-  }
-  const previousSessionIds = seats.listSessionIds()
-  try {
-    seats.pick(pickedPath)
-  } catch (error) {
-    try {
-      await seats.abortDefaults(operationId)
-    } catch {
-      // Keep the pick/create error as the surfaced failure.
+    if (extras.length === 0) {
+      seats.pick(pickedPath)
+      return
     }
-    throw error
-  }
-  const sessionId = await seats.waitForCreatedSession(pickedPath, previousSessionIds)
-  if (sessionId === null || sessionId.trim() === '') {
-    await seats.abortDefaults(operationId)
-    throw new Error('workspace create did not open a session')
-  }
-  await seats.commitDefaults(operationId, sessionId)
+    const operationId = seats.allocateOperationId()
+    try {
+      await seats.stageDefaults(primary.path, extras, operationId)
+    } catch (error) {
+      try {
+        await seats.abortDefaults(operationId)
+      } catch {
+        // Abort is best-effort; the original staging error is the one to surface.
+      }
+      throw error
+    }
+    let receipt: WorkspaceCreateReceipt
+    try {
+      receipt = await seats.createWorkspace(pickedPath)
+    } catch (error) {
+      try {
+        await seats.abortDefaults(operationId)
+      } catch {
+        // Keep the create error as the surfaced failure.
+      }
+      throw error
+    }
+    await seats.commitDefaults(operationId, receipt.sessionId)
+    seats.pick(pickedPath)
+  })
 }

@@ -259,9 +259,8 @@ test('REQ-I32: confirm routes the remote primary before staging, and a route fai
       stageDefaults: async () => { calls.push('stage') },
       abortDefaults: async () => { calls.push('abort') },
       commitDefaults: async () => { calls.push('commit') },
+      createWorkspace: async () => { calls.push('create'); return {} },
       pick: () => { calls.push('pick') },
-      listSessionIds: () => [],
-      waitForCreatedSession: async () => { calls.push('wait'); return 'sess-1' },
       allocateOperationId: () => 'op-1',
     }),
     /placeholder mkdir failed/,
@@ -269,7 +268,7 @@ test('REQ-I32: confirm routes the remote primary before staging, and a route fai
   assert.deepEqual(calls, ['route'])
 })
 
-test('REQ-I32: a successful confirm stages extras then picks the routed cwd', async () => {
+test('REQ-I32: a successful confirm stages, awaits workspaces.create, commits, then picks', async () => {
   const primary: SourceFolder = {
     id: 'p', kind: 'remote', path: 'ssh://c1/srv/work', label: 'work', connectionId: 'c1',
   }
@@ -286,25 +285,24 @@ test('REQ-I32: a successful confirm stages extras then picks the routed cwd', as
       calls.push(`stage:${operationId}:${workspacePath}:${extras.map(folder => folder.path).join(',')}`)
     },
     abortDefaults: async () => { calls.push('abort') },
-    commitDefaults: async (operationId, sessionId) => { calls.push(`commit:${operationId}:${sessionId}`) },
-    pick: (path) => { calls.push(`pick:${path}`) },
-    listSessionIds: () => ['old-sess'],
-    waitForCreatedSession: async (pickedPath, previous) => {
-      calls.push(`wait:${pickedPath}:${previous.join(',')}`)
-      return 'sess-new'
+    commitDefaults: async (operationId, sessionId) => { calls.push(`commit:${operationId}:${sessionId ?? ''}`) },
+    createWorkspace: async (path) => {
+      calls.push(`create:${path}`)
+      return { sessionId: 'sess-new' }
     },
+    pick: (path) => { calls.push(`pick:${path}`) },
     allocateOperationId: () => 'op-1',
   })
   assert.deepEqual(calls, [
     'route:c1:/srv/work',
     'stage:op-1:ssh://c1/srv/work:/tmp/new-extra',
-    'pick:/dsh/dsw-routes/c1/srv/work',
-    'wait:/dsh/dsw-routes/c1/srv/work:old-sess',
+    'create:/dsh/dsw-routes/c1/srv/work',
     'commit:op-1:sess-new',
+    'pick:/dsh/dsw-routes/c1/srv/work',
   ])
 })
 
-test('REQ-I32: host create failure after staging aborts that operation and does not commit', async () => {
+test('REQ-I32: workspaces.create failure after staging aborts that operation and does not pick', async () => {
   const primary: SourceFolder = {
     id: 'p', kind: 'local', path: '/tmp/primary', label: 'primary',
   }
@@ -318,38 +316,91 @@ test('REQ-I32: host create failure after staging aborts that operation and does 
       stageDefaults: async (_path, _extras, operationId) => { calls.push(`stage:${operationId}`) },
       abortDefaults: async (operationId) => { calls.push(`abort:${operationId}`) },
       commitDefaults: async () => { calls.push('commit') },
+      createWorkspace: async () => {
+        calls.push('create')
+        throw new Error('createWorkspace failed')
+      },
       pick: () => { calls.push('pick') },
-      listSessionIds: () => [],
-      waitForCreatedSession: async () => { calls.push('wait'); return null },
       allocateOperationId: () => 'op-fail',
-    }),
-    /did not open a session/,
-  )
-  assert.deepEqual(calls, ['stage:op-fail', 'pick', 'wait', 'abort:op-fail'])
-})
-
-test('REQ-I32: a throwing pick aborts the staged operation', async () => {
-  const primary: SourceFolder = {
-    id: 'p', kind: 'local', path: '/tmp/primary', label: 'primary',
-  }
-  const extra: SourceFolder = {
-    id: 'e', kind: 'local', path: '/tmp/new-extra', label: 'new-extra',
-  }
-  const calls: string[] = []
-  await assert.rejects(
-    () => deliverMultiFolderWorkspace(primary, [extra], {
-      routeRemote: async () => '',
-      stageDefaults: async (_path, _extras, operationId) => { calls.push(`stage:${operationId}`) },
-      abortDefaults: async (operationId) => { calls.push(`abort:${operationId}`) },
-      commitDefaults: async () => { calls.push('commit') },
-      pick: () => { throw new Error('createWorkspace failed') },
-      listSessionIds: () => [],
-      waitForCreatedSession: async () => { calls.push('wait'); return 'sess-1' },
-      allocateOperationId: () => 'op-throw',
     }),
     /createWorkspace failed/,
   )
-  assert.deepEqual(calls, ['stage:op-throw', 'abort:op-throw'])
+  assert.deepEqual(calls, ['stage:op-fail', 'create', 'abort:op-fail'])
+})
+
+test('REQ-I32: a successful create may reuse an existing blank session id', async () => {
+  const primary: SourceFolder = {
+    id: 'p', kind: 'local', path: '/tmp/primary', label: 'primary',
+  }
+  const extra: SourceFolder = {
+    id: 'e', kind: 'local', path: '/tmp/new-extra', label: 'new-extra',
+  }
+  const calls: string[] = []
+  await deliverMultiFolderWorkspace(primary, [extra], {
+    routeRemote: async () => '',
+    stageDefaults: async (_path, _extras, operationId) => { calls.push(`stage:${operationId}`) },
+    abortDefaults: async (operationId) => { calls.push(`abort:${operationId}`) },
+    commitDefaults: async (operationId, sessionId) => { calls.push(`commit:${operationId}:${sessionId ?? ''}`) },
+    createWorkspace: async () => ({ sessionId: 'blank-existing' }),
+    pick: () => { calls.push('pick') },
+    allocateOperationId: () => 'op-blank',
+  })
+  assert.deepEqual(calls, ['stage:op-blank', 'commit:op-blank:blank-existing', 'pick'])
+})
+
+test('REQ-I32: concurrent confirms serialize and each commits only its own create receipt', async () => {
+  const extra: SourceFolder = {
+    id: 'e', kind: 'local', path: '/tmp/new-extra', label: 'new-extra',
+  }
+  const calls: string[] = []
+  let releaseFirst: (() => void) | undefined
+  const firstCreate = new Promise<void>(resolve => { releaseFirst = resolve })
+  const first = deliverMultiFolderWorkspace(
+    { id: 'a', kind: 'local', path: '/tmp/same', label: 'same' },
+    [extra],
+    {
+      routeRemote: async () => '',
+      stageDefaults: async (_path, _extras, operationId) => { calls.push(`stage:${operationId}`) },
+      abortDefaults: async (operationId) => { calls.push(`abort:${operationId}`) },
+      commitDefaults: async (operationId, sessionId) => { calls.push(`commit:${operationId}:${sessionId ?? ''}`) },
+      createWorkspace: async () => {
+        calls.push('create:a')
+        await firstCreate
+        throw new Error('create A failed')
+      },
+      pick: () => { calls.push('pick:a') },
+      allocateOperationId: () => 'op-a',
+    },
+  )
+  const second = deliverMultiFolderWorkspace(
+    { id: 'c', kind: 'local', path: '/tmp/same', label: 'same' },
+    [extra],
+    {
+      routeRemote: async () => '',
+      stageDefaults: async (_path, _extras, operationId) => { calls.push(`stage:${operationId}`) },
+      abortDefaults: async (operationId) => { calls.push(`abort:${operationId}`) },
+      commitDefaults: async (operationId, sessionId) => { calls.push(`commit:${operationId}:${sessionId ?? ''}`) },
+      createWorkspace: async () => {
+        calls.push('create:c')
+        return { sessionId: 'sess-c' }
+      },
+      pick: () => { calls.push('pick:c') },
+      allocateOperationId: () => 'op-c',
+    },
+  )
+  await Promise.resolve()
+  releaseFirst?.()
+  await assert.rejects(first, /create A failed/)
+  await second
+  assert.deepEqual(calls, [
+    'stage:op-a',
+    'create:a',
+    'abort:op-a',
+    'stage:op-c',
+    'create:c',
+    'commit:op-c:sess-c',
+    'pick:c',
+  ])
 })
 
 test('REQ-I32: inherit after a staged confirm does not overwrite a session that already has sides', () => {

@@ -99,7 +99,7 @@ const en: Record<DswKey, string> = {
   'flow.multi.remove': 'Remove {label}',
   'flow.multi.empty': 'Browse to a directory, then click "Add source folder". The first one is primary until you change it.',
   'flow.multi.needFolder': 'Add at least one source folder first',
-  'flow.create.noSession': 'The workspace was not created, so the source folders were not saved',
+  'flow.create.unavailable': 'Cannot create the workspace (workspaces.create is unavailable), so the source folders were not saved',
   'flow.mkdir.location': 'Location: ',
   'flow.mkdir.placeholder': 'Untitled folder',
   'flow.mkdir.create': 'Create',

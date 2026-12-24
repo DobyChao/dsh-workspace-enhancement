@@ -32,7 +32,7 @@ import {
   sourceFolderOf,
   type MultiFolderState,
 } from './multi-folder.ts'
-import { allocateWorkspaceCreateId, CREATE_SESSION_WAIT_MS, deliverMultiFolderWorkspace, sessionCwdMatchesPicked } from './multi-folder-confirm.ts'
+import { allocateWorkspaceCreateId, deliverMultiFolderWorkspace, sessionIdOfCreateReceipt } from './multi-folder-confirm.ts'
 import {
   AlertIcon,
   CheckIcon,
@@ -60,12 +60,8 @@ export interface FlowInjected {
   listLocalDirectory(path?: string, signal?: AbortSignal): Promise<WireListing>
   createLocalDirectory(path: string, name: string): Promise<string>
   rpc(endpoint: string, payload?: unknown, signal?: AbortSignal): Promise<WireResult>
-  /** Session ids currently known to the client feed. */
-  listSessionIds?: () => readonly string[]
-  /** Session cwd from the client feed, when the row exposes one. */
-  sessionCwd?: (sessionId: string) => string | undefined
-  /** Session-feed change events. */
-  subscribeSessions?: (fn: () => void) => () => void
+  /** Host `workspaces.create({ path })` — the success receipt for one confirm. */
+  createWorkspace?: (path: string) => Promise<unknown>
 }
 
 /**
@@ -286,7 +282,7 @@ function ConfigHostStatusBadge({
 
 /** The directory-flow occupant registered into both workspace holes. */
 export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
-  const { open, busy, onPicked, onCancel, listLocalDirectory, createLocalDirectory, rpc, listSessionIds, sessionCwd, subscribeSessions, suppressSessionRoute = false, pickOnly = false, initialConnectionId = '', t: tSeat } = props
+  const { open, busy, onPicked, onCancel, listLocalDirectory, createLocalDirectory, rpc, createWorkspace, suppressSessionRoute = false, pickOnly = false, initialConnectionId = '', t: tSeat } = props
   // The typed translate seat: injected by the slot renderer once the entry
   // declares `locale: 'dsw'` (src/client/index.ts, t7); nested call sites
   // (side-workspaces, t7) thread it explicitly. The seat itself is a stable
@@ -500,66 +496,26 @@ export function SshWorkspaceFlow(props: FlowProps & FlowInjected & FlowTimed) {
           await rpc('workspace.sides.abort', { operationId })
         },
         commitDefaults: async (operationId, sessionId) => {
-          unwrap(await rpc('workspace.sides.commit', { operationId, sessionId }), t('rpc.workspaceSidesFolders'))
+          unwrap(await rpc('workspace.sides.commit', {
+            operationId,
+            ...(sessionId !== undefined ? { sessionId } : {}),
+          }), t('rpc.workspaceSidesFolders'))
+        },
+        createWorkspace: async (path) => {
+          if (createWorkspace === undefined) throw new Error(t('flow.create.unavailable'))
+          const result = await createWorkspace(path)
+          const sessionId = sessionIdOfCreateReceipt(result)
+          return sessionId === undefined ? {} : { sessionId }
         },
         pick: onPicked,
         allocateOperationId: allocateWorkspaceCreateId,
-        listSessionIds: () => listSessionIds?.() ?? [],
-        waitForCreatedSession: (pickedPath, previousSessionIds) => waitForCreatedSession(
-          pickedPath,
-          previousSessionIds,
-          listSessionIds,
-          sessionCwd,
-          subscribeSessions,
-        ),
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      setPane(previous => ({
-        ...previous,
-        error: message === 'workspace create did not open a session' ? t('flow.create.noSession') : message,
-      }))
+      setPane(previous => ({ ...previous, error: message }))
     } finally {
       setMultiBusy(false)
     }
-  }
-
-  /**
-   * Wait until the host create opens a session whose cwd matches the picked
-   * path. A timeout means the create failed or never started; the caller
-   * aborts that operation's staged defaults.
-   */
-  const waitForCreatedSession = (
-    pickedPath: string,
-    previousSessionIds: readonly string[],
-    listIds: (() => readonly string[]) | undefined,
-    cwdOf: ((sessionId: string) => string | undefined) | undefined,
-    subscribe: ((fn: () => void) => () => void) | undefined,
-  ): Promise<string | null> => {
-    const previous = new Set(previousSessionIds)
-    const find = (): string | null => {
-      for (const sessionId of listIds?.() ?? []) {
-        if (previous.has(sessionId)) continue
-        if (sessionCwdMatchesPicked(pickedPath, cwdOf?.(sessionId))) return sessionId
-      }
-      return null
-    }
-    const immediate = find()
-    if (immediate !== null) return Promise.resolve(immediate)
-    if (subscribe === undefined) return Promise.resolve(null)
-    return new Promise(resolve => {
-      const timer = setTimeout(() => {
-        stop()
-        resolve(find())
-      }, CREATE_SESSION_WAIT_MS)
-      const stop = subscribe(() => {
-        const found = find()
-        if (found === null) return
-        clearTimeout(timer)
-        stop()
-        resolve(found)
-      })
-    })
   }
 
   const addCurrentFolder = (): void => {

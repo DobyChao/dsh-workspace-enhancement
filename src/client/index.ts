@@ -86,6 +86,8 @@ export type WireResult =
 export interface ClientWorkspaces {
   /** The workspaces feed (present once the runtime workspace service is up). */
   list?: ClientSnapshot<{ items: readonly WorkspaceRowLike[] }>
+  /** Register an existing path as a workspace (`create({ path })`). */
+  create?: (input: { path: string }) => Promise<unknown>
 }
 
 /** One workspace registry projection row (the sidebar grouping source). */
@@ -205,18 +207,12 @@ export function apply(ctx: Context): void {
       if (connection === undefined) return Promise.resolve(rpcError())
       return connection.rpc.call(API_CHANNEL, channelEndpointOf(endpoint), payload ?? {}, signal)
     },
-    listSessionIds: () => {
-      const sessions = ctx.get('sessions') as unknown as { list?: ClientSnapshot<{ byId: Record<string, SessionRowLike> }> } | undefined
-      const state = sessions?.list?.getSnapshot()
-      return state === undefined ? [] : Object.keys(state.byId)
-    },
-    sessionCwd: (sessionId: string) => {
-      const sessions = ctx.get('sessions') as unknown as { list?: ClientSnapshot<{ byId: Record<string, SessionRowLike> }> } | undefined
-      return sessions?.list?.getSnapshot().byId[sessionId]?.cwd
-    },
-    subscribeSessions: (fn: () => void) => {
-      const sessions = ctx.get('sessions') as unknown as { list?: ClientSnapshot<{ byId: Record<string, SessionRowLike> }> } | undefined
-      return sessions?.list?.subscribe(fn) ?? (() => {})
+    createWorkspace: async (path: string) => {
+      const workspaces = ctx.get('workspaces') as ClientWorkspaces | undefined
+      if (workspaces === undefined || typeof workspaces.create !== 'function') {
+        throw new Error(t('flow.create.unavailable'))
+      }
+      return workspaces.create({ path })
     },
   })
   ctx.slots.inject('conversation.hero.workspace.directoryFlow', () =>
