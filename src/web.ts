@@ -13,7 +13,7 @@
  */
 
 import { mkdir, rm } from 'node:fs/promises'
-import { dirname, posix } from 'node:path'
+import { posix } from 'node:path'
 import type { Stats } from 'ssh2'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -30,8 +30,12 @@ import { listRemoteFiles, listRemoteFilesViaCore, listRemoteLevel, listRemoteLev
 import { SessionMachineConnections, normalizeMachineIds } from './session-connections.ts'
 import type { SessionSideWorkspaceStore, SideWorkspaceInput } from './session-workspaces.ts'
 import { normalizeSideRootKey, normalizeWorkspaceKey, remoteSideRootKey } from './session-workspaces.ts'
-import { durableSessionCwdOf } from './session-message-presence.ts'
-import { effectiveCwdOf, sessionProjectionsOf } from './remote-policy.ts'
+import {
+  SESSION_NOT_IN_WORKSPACE,
+  sessionDefaultStateOf,
+  sessionListInheritPathOf,
+  sessionSetDefaultFromSession,
+} from './session-workspace-path.ts'
 import type { SessionConnectionsFace } from './session-remote-context.ts'
 import { hostLocaleOf } from './locale/host.ts'
 import { channelRouteOf, isAlreadyRegistered } from './web-channel.ts'
@@ -293,33 +297,6 @@ function isSideWorkspaceKeyPayload(value: unknown): value is { sessionId?: strin
  * Same lenient whitelist as the add guard: unknown keys such as legacy
  * `fs`/`exec` are ignored and the request is accepted (ADR-0019 §3).
  */
-/**
- * Resolve the workspace path a session belongs to. Prefer the live effective
- * cwd (projection, then header); fall back to the durable session header.
- * Returns undefined when the session is not in any workspace — callers must
- * not invent a key.
- */
-function sessionWorkspacePathOf(
-  ctx: Context,
-  store: SessionSideWorkspaceStore,
-  sessionId: string,
-): string | undefined {
-  const sid = sessionId.trim()
-  if (sid === '') return undefined
-  const agents = ctx.get('agents', false) as {
-    get?: (id: string) => { session?: { header?: { cwd?: string } } } | undefined
-  } | undefined
-  const sessions = ctx.get('sessions', false) as {
-    get?: (id: string) => { header?: { cwd?: string } } | undefined
-  } | undefined
-  const session = agents?.get?.(sid)?.session ?? sessions?.get?.(sid)
-  const live = effectiveCwdOf(sessionProjectionsOf(ctx), session, session?.header?.cwd)
-  const cwd = (typeof live === 'string' && live.trim() !== '' ? live : undefined)
-    ?? durableSessionCwdOf(sid, dirname(store.statePath))
-  if (cwd === undefined || cwd.trim() === '') return undefined
-  return normalizeWorkspaceKey(cwd) === null ? undefined : cwd
-}
-
 function isSideWorkspaceUpdatePayload(value: unknown): value is { rootKey: string; label?: string } {
   if (!isSideWorkspaceKeyPayload(value)) return false
   const record = value as { rootKey: string; label?: unknown }
@@ -849,11 +826,17 @@ export function apply(ctx: Context, config: WebChannelConfig): void {
           if (!isString(input.sessionId) || input.sessionId.trim() === '') {
             throw new Error('bad-request: session.ws.list needs sessionId')
           }
-          // REQ-I32: the panel may open before the first prompt assembly. When
-          // the client names the session cwd, inherit workspace defaults first
-          // (no-op when the session already has explicit side directories).
-          if (isString(input.cwd) && input.cwd.trim() !== '') {
-            sides().inheritWorkspaceDefaults(input.sessionId, input.cwd)
+          // REQ-I32: the panel may open before the first prompt assembly.
+          // Inherit against workspace membership / header.cwd, never the
+          // projected cwd the client may send (no-op when already seeded).
+          const inheritPath = sessionListInheritPathOf(
+            ctx,
+            sides(),
+            input.sessionId,
+            isString(input.cwd) ? input.cwd : undefined,
+          )
+          if (inheritPath !== undefined) {
+            sides().inheritWorkspaceDefaults(input.sessionId, inheritPath)
           }
           return { ok: true, value: { items: sides().listFor(input.sessionId) } }
         }
@@ -908,19 +891,7 @@ export function apply(ctx: Context, config: WebChannelConfig): void {
         }
         case 'session.ws.defaultState': {
           const input = requirePayload(payload, isSessionConnListPayload, 'session.ws.defaultState')
-          const workspacePath = sessionWorkspacePathOf(ctx, sides(), input.sessionId)
-          if (workspacePath === undefined) {
-            return { ok: true, value: { available: false, matches: false, workspaceKey: null, items: [] } }
-          }
-          return {
-            ok: true,
-            value: {
-              available: true,
-              matches: sides().sessionSidesMatchWorkspaceDefaults(input.sessionId, workspacePath),
-              workspaceKey: normalizeWorkspaceKey(workspacePath),
-              items: sides().listWorkspaceDefaults(workspacePath),
-            },
-          }
+          return { ok: true, value: sessionDefaultStateOf(ctx, sides(), input.sessionId) }
         }
         case 'session.ws.setDefault': {
           // The client sends only sessionId. The side-root list and workspace
@@ -928,18 +899,13 @@ export function apply(ctx: Context, config: WebChannelConfig): void {
           // defaults, and a session that left blank while the panel was open
           // still writes only this session's current list.
           const input = requirePayload(payload, isSessionConnListPayload, 'session.ws.setDefault')
-          const workspacePath = sessionWorkspacePathOf(ctx, sides(), input.sessionId)
-          if (workspacePath === undefined) {
-            throw new Error(`dsw: ${t('rpc.sideWsNoWorkspace')}`)
-          }
-          const items = sides().setWorkspaceDefaultsFromSession(input.sessionId, workspacePath)
-          return {
-            ok: true,
-            value: {
-              items,
-              matches: true,
-              workspaceKey: normalizeWorkspaceKey(workspacePath),
-            },
+          try {
+            return { ok: true, value: sessionSetDefaultFromSession(ctx, sides(), input.sessionId) }
+          } catch (error) {
+            if (error instanceof Error && error.message === SESSION_NOT_IN_WORKSPACE) {
+              throw new Error(`dsw: ${t('rpc.sideWsNoWorkspace')}`)
+            }
+            throw error
           }
         }
         case 'workspace.sides.set': {

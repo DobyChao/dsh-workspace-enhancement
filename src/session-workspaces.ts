@@ -641,7 +641,14 @@ export class SessionSideWorkspaceStore extends Service {
     return this.setWorkspaceDefaults(workspacePath, folders)
   }
 
-  /** Whether this session's side roots already equal the workspace defaults. */
+  /**
+   * Whether this session's side roots already equal the workspace defaults.
+   *
+   * Order is part of the match: the sessions map is display and prompt order,
+   * inherit copies the default list in that order, and persist/reload keep
+   * the stored arrays. A set comparison would hide a reorder the panel and
+   * the prompt still show.
+   */
   sessionSidesMatchWorkspaceDefaults(sessionId: string, workspacePath: string): boolean {
     const current = this.listFor(sessionId).map(item => item.rootKey)
     const defaults = this.listWorkspaceDefaults(workspacePath).map(item => item.rootKey)

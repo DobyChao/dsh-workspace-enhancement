@@ -89,15 +89,20 @@ export function sessionWorkspaceContextOf(
   const sessionId = agent?.session?.header.id
   const sideStore = store?.()
   // REQ-I32: prompt assembly is the first host read of a new session's sides
-  // on hosts where `agent/created` did not run. Inherit is a no-op when the
-  // session already has explicit attachments. Fake test stores omit the method.
+  // on hosts where `agent/created` did not run. Inherit against the immutable
+  // creation cwd — the workingDirectory projection may already have moved.
+  // Prompt facts below still follow the effective cwd. Inherit is a no-op
+  // when the session already has explicit attachments. Fake test stores omit
+  // the method.
+  const creationCwd = agent?.session?.header.cwd
   if (
     sessionId !== undefined
-    && cwd !== undefined
+    && typeof creationCwd === 'string'
+    && creationCwd.trim() !== ''
     && sideStore !== undefined
     && typeof sideStore.inheritWorkspaceDefaults === 'function'
   ) {
-    sideStore.inheritWorkspaceDefaults(sessionId, cwd)
+    sideStore.inheritWorkspaceDefaults(sessionId, creationCwd)
   }
   return {
     ...(cwd !== undefined ? { cwd } : {}),
