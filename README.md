@@ -12,8 +12,8 @@ English | [中文](README.zh.md)
 |---|---|
 | Remote workspaces | One SSH connection (multi-hop jump chains) carries shell commands, files, a terminal and directory browsing. Tools built on `ctx.subprocess` / `ctx.fs` work remotely with no code changes |
 | Remote sandbox | `read-only` and `workspace-write` are enforced on a Linux remote when bubblewrap or Landlock can run. `danger-full-access` runs with the sandbox off. A terminal a person opens is not jailed; a model persistent shell in a confined tier is refused |
-| Multi-workspace sessions | The **Workspace** button in the session header attaches extra directories (local or remote). The model can use a side root the operation targets; only a person can attach one, and a command in the main root cannot write a sibling root without an escalation |
-| Add-workspace flow | Connection sidebar (local directory, saved machines, `~/.ssh/config` aliases) plus a directory browser |
+| Multi-workspace sessions | The **Workspace** button in the session header (and on a blank new-session page) attaches extra directories (local or remote). Changes in that panel apply only to the current conversation. **Set as default** saves the current side directories for new conversations in this workspace; conversations that already have messages stay unchanged. Machine settings has its own default machine, used when a new workspace does not name a connection. The model can use a side root the operation targets; only a person can attach one, and a command in the main root cannot write a sibling root without an escalation |
+| Add-workspace flow | Connection sidebar (local directory, saved machines, `~/.ssh/config` aliases) plus a directory browser. Confirming still picks one folder by default. **Multiple folders** selects one primary folder plus extra local or remote source folders in one step; the extras become that workspace's default side directories |
 | Machine settings | Add / edit / test machines, set a default, forget a host key. Host keys default to TOFU (`accept-new`); passwords are stored in plain text in the local machine registry unless you opt in per machine to the OS keychain |
 | Session awareness | Sidebar rows show a remote marker and reachability (Checking / Reachable / Unreachable) and flag a changed host key |
 | Model tools | `sw_status`, `sw_connect`, `sw_exec` (run a command on a registered machine by name). Experimental `sw_use_machine` registers only when its settings toggle is on (off by default) and the host is 0.2.1+; a call still needs `danger-full-access` and a machine already connected to this session |
@@ -51,6 +51,8 @@ File search is not a method of the component. If the remote already has ripgrep 
 
 Without the component — non-Linux remotes, Windows included, or a failed deploy — `danger-full-access` falls back to one `ssh exec` per command and to SFTP for files. `read-only` / `workspace-write` can still read over SFTP; writes and commands are refused until the session is `danger-full-access`. The same read-only refusal holds when the component is up but the remote has neither bubblewrap nor Landlock (Linux 5.13+); in that case `danger-full-access` still goes through the component with the sandbox off, not a bare `ssh exec`. The interactive terminal always opens a plain SSH PTY, component or not.
 
+If a remote machine is still running an older `dsh-core` that this plugin accepts, a remote tool call on that machine appends one English reminder to the result the model sees, asking to upgrade. The reminder appears at most once per turn. It does not appear when the component is missing, rejected as another version line, or already the version this plugin ships.
+
 Details and known boundaries: [SECURITY.md](./SECURITY.md) and [docs/architecture.md](./docs/architecture.md).
 
 ## Install
@@ -72,7 +74,7 @@ Check your host with `dsh --version`:
 
 | DSH host | Install |
 |---|---|
-| The `0.2.2`, `0.2.1` and `0.2.0` lines, and `0.1.7-rc.2` | latest |
+| The `0.3.0`, `0.2.2`, `0.2.1` and `0.2.0` lines, and `0.1.7-rc.2` | latest |
 | The `0.1.5` line | `0.2.2` |
 | `alpha` builds, the `0.1.2` family and older | not supported |
 
