@@ -169,7 +169,8 @@ function main() {
   const report = renderReport(diff)
   if (report === '') {
     console.log('scope watch: no composition drift (baseline matches the registry)')
-    writeGithubOutput('signal', '')
+    const complete = HOST_PACKAGES.every(pkg => HOST_TAGS.every(tag => typeof observed[pkg]?.[tag]?.version === 'string' && observed[pkg][tag].version !== '(unknown)'))
+    writeGithubOutput('signal', complete ? 'unchanged' : 'unverified')
   } else {
     console.log(report)
     const reportDir = join(root, '.tmp')

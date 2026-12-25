@@ -136,7 +136,8 @@ function main() {
   const report = renderReport(diff)
   if (diff.silent) {
     console.log('tag watch: no dist-tag movement (baseline matches the registry)')
-    writeGithubOutput('signal', '')
+    const complete = TAG_PACKAGES.every(pkg => TAG_CHANNELS.every(channel => typeof observed[pkg]?.[channel] === 'string' && observed[pkg][channel] !== ''))
+    writeGithubOutput('signal', complete ? 'unchanged' : 'unverified')
   } else {
     console.log(report)
     const reportDir = join(root, '.tmp')
