@@ -32,7 +32,7 @@
 - 不动 core / 上游；实体、权限与路由索引全在插件侧（`src/session-workspaces.ts`、`src/mixed.ts`）。
 - `roots` 全局唯一 ⇒ **一个目录只有一份权限记录**：两个会话挂同一目录会共享其 `fs` / `exec` 档位
   （`src/session-workspaces.ts` 文件头）。
-- UI 只有标题栏「工作区」按钮 + 面板（`conversation.session.header.actions` 槽位）；
+- UI 是「工作区」按钮 + 面板：有消息的会话走标题栏 `conversation.session.header.actions`；0.3.0-rc.4 空白新会话页隐藏该标题栏，同一组件改挂 `conversation.hero.options`。面板增删只改当前会话，点「设为默认」才更新该工作区默认副目录（`REQ-I32`）。工作区 key 跟宿主归属走：`workspaceRegistry.sessionIds` 命中则用该工作区 `path`，否则用不可变 `header.cwd`，不用会变的 `workingDirectory` 投影。
   会话栏副工作区徽标**延后**（需按 sessionId 反查附件状态），也不做焦点指示（`drafts/r5-design.md` §7）。
 - 提示注入扩展为「主工作区行 + 副工作区清单」；无副工作区时零注入
   （`drafts/r5-design.md` §6、`src/tools.ts`）。

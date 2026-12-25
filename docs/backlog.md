@@ -24,11 +24,8 @@
 
 | ID | 标题 | 状态 | 优先级 | 提出 | 备注 |
 |---|---|---|---|---|---|
-| REQ-I32 | 新建工作区二级菜单：免进入建多文件夹工作区 | todo | P2 | 2026-10-27 | 2026-10-27 用户提。现状建工作区须先进入再逐个挂副目录。目标：「新建工作区」入口加二级菜单，创建时一次选定多个源文件夹（本机+已连机器；形态参考宿主「创建项目」弹窗的源文件夹多选区）。挂点（宿主按钮可否挂槽/替换）与验收待开工调查；归工作区生命周期线（ADR-0019） |
 | REQ-I33 | 斜杠指令新增工作区 | todo | P2 | 2026-11-13 | 2026-11-13 用户提，同日从 0.2.10 撤回：指令形态未定。目标仍是用斜杠指令新增工作区。 |
-| UX-21 | 旧版远程组件工具调用每轮最多提示一次升级 | todo | P2 | 2026-12-22 | 已连接机器远程组件旧于捆绑 CORE_ARTIFACT_VERSION 但仍兼容时，全部远程工具（文件/命令与 sw_*）每轮最多附一次轻量升级提示，避免刷屏。 |
 | REQ-A7 | 包改名为远程工作区类名称 | todo | P2 | 2026-10-08 | 候选 `dsh-remote-workspace`，旧包 `npm deprecate` 指向新包；`sw_` / `dsw` 不动。UPSTREAM-6 已拍 A′。见 [ADR-0029](./decisions/ADR-0029-positioning-review.md) §4.1 |
-| REQ-I20 | 系统提示段对齐官方 order | todo | P3 | 2026-09-22 | 2026-09-22。远程段紧跟 persona：`sw-remote`=90、工具段=105，夹在身份 0 与 `PLAN_POLICY` 500 之间。官方工具段从 1000 起，段名也是 `tool:bash`。先定落点。见 [prompt-section-order](./notes/prompt-section-order.md) |
 | REQ-A4 | 端口转发（local/reverse + autoStart） | todo | P3 | 2026-09-08 | 移植 dsh-remote forwards。延后见 `ADR-0005`。2026-09-22 从 P2 降到 P3 |
 | REQ-A5 | 旧 dsh-ssh-routes 占位树退役 | todo | P3 | 2026-09-08 | 仓库侧旧树已删（10-12 核实）；剩 `transport.ts:78` 运行时仍读 $DSH_HOME 下 pre-rename 同名树——定退役时点（改读 dsw-routes + 迁移或告警）+ home 归档盘点 |
 | AUDIT-4 | 远程状态：判定与渲染合成一份被测函数 | todo | P3 | 2026-09-11 | `remoteCellOf` + 测试改指它（`ADR-0017` §7.6）。不要并进 `AUDIT-5` |
@@ -49,6 +46,9 @@
 
 | ID | 标题 | 状态 | 优先级 | 完成 | 备注 |
 |---|---|---|---|---|---|
+| REQ-I32 | 新建工作区二级菜单：免进入建多文件夹工作区 | done | P2 | 2026-12-25 | PR [#119](https://github.com/DobyChao/dsh-workspace-enhancement/pull/119)。Windows 与远程已用假模型验收通过。尾巴：真实模型调用未测。 |
+| UX-21 | 旧版远程组件工具调用每轮最多提示一次升级 | done | P2 | 2026-12-25 | PR [#118](https://github.com/DobyChao/dsh-workspace-enhancement/pull/118) 已合入 master。只有单测和代码审查，没有记录过实机验收。 |
+| REQ-I20 | 系统提示段对齐官方 order | done | P3 | 2026-12-25 | PR [#117](https://github.com/DobyChao/dsh-workspace-enhancement/pull/117) 已合入 master。尾巴：Windows 实机和真实模型调用未测。 |
 | UPSTREAM-6 | 官方 SSH 运行时定位拍板 | done | P1 | 2026-12-22 | 2026-12-23 所有者拍板 A′。事实见 [ADR-0029](./decisions/ADR-0029-positioning-review.md) §7。解挡 REQ-A7。 |
 | UX-20 | 模型提示未说明注册表级文件路由 | done | P2 | 2026-12-22 | PR [#106](https://github.com/DobyChao/dsh-workspace-enhancement/pull/106) 于 2026-11-30 合入。运行时上下文列出尚未连接的注册表机器，并写明 ssh:// 文件路由。 |
 | BUG-32 | 目录选择器滚轮透传到下层 | done | P1 | 2026-12-22 | PR [#107](https://github.com/DobyChao/dsh-workspace-enhancement/pull/107) 于 2026-11-30 合入。尾巴：UAT [滚轮](./uat/BUG-32-picker-wheel.md) 实机未记。 |

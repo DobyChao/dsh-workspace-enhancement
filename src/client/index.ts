@@ -86,6 +86,8 @@ export type WireResult =
 export interface ClientWorkspaces {
   /** The workspaces feed (present once the runtime workspace service is up). */
   list?: ClientSnapshot<{ items: readonly WorkspaceRowLike[] }>
+  /** Register an existing path as a workspace (`create({ path })`). */
+  create?: (input: { path: string }) => Promise<unknown>
 }
 
 /** One workspace registry projection row (the sidebar grouping source). */
@@ -205,6 +207,13 @@ export function apply(ctx: Context): void {
       if (connection === undefined) return Promise.resolve(rpcError())
       return connection.rpc.call(API_CHANNEL, channelEndpointOf(endpoint), payload ?? {}, signal)
     },
+    createWorkspace: async (path: string) => {
+      const workspaces = ctx.get('workspaces') as ClientWorkspaces | undefined
+      if (workspaces === undefined || typeof workspaces.create !== 'function') {
+        throw new Error(t('flow.create.unavailable'))
+      }
+      return workspaces.create({ path })
+    },
   })
   ctx.slots.inject('conversation.hero.workspace.directoryFlow', () =>
     ctx.slots.inject('sidebar.workspaces.directoryFlow', function* () {
@@ -232,6 +241,20 @@ export function apply(ctx: Context): void {
     ctx.slots.register({
       name: 'conversation.session.header.actions',
       id: 'dsh-workspace-enhancement-side',
+      order: 25,
+      label: () => t('side.headerAction.label'),
+      locale: 'dsw',
+      inject: injected,
+    }, SideWorkspacesAction))
+  // 0.3.0-rc.4 hides `conversation.session.header` chrome while the session is
+  // blank (`hideChrome: blank`), so the header action is absent on the new
+  // session page. `conversation.hero.options` is the public session-scoped
+  // list on that page and unmounts after the first message, so the same
+  // button does not appear twice.
+  ctx.slots.inject('conversation.hero.options', () =>
+    ctx.slots.register({
+      name: 'conversation.hero.options',
+      id: 'dsh-workspace-enhancement-side-hero',
       order: 25,
       label: () => t('side.headerAction.label'),
       locale: 'dsw',

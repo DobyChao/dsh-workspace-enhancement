@@ -29,7 +29,13 @@ import { parseSshRoute } from './registry.ts'
 import { listRemoteFiles, listRemoteFilesViaCore, listRemoteLevel, listRemoteLevelViaCore, mkdirRemoteViaCore, remoteHome as sharedRemoteHome } from './listing.ts'
 import { SessionMachineConnections, normalizeMachineIds } from './session-connections.ts'
 import type { SessionSideWorkspaceStore, SideWorkspaceInput } from './session-workspaces.ts'
-import { normalizeSideRootKey, remoteSideRootKey } from './session-workspaces.ts'
+import { normalizeSideRootKey, normalizeWorkspaceKey, remoteSideRootKey } from './session-workspaces.ts'
+import {
+  SESSION_NOT_IN_WORKSPACE,
+  sessionDefaultStateOf,
+  sessionListInheritPathOf,
+  sessionSetDefaultFromSession,
+} from './session-workspace-path.ts'
 import type { SessionConnectionsFace } from './session-remote-context.ts'
 import { hostLocaleOf } from './locale/host.ts'
 import { channelRouteOf, isAlreadyRegistered } from './web-channel.ts'
@@ -226,6 +232,39 @@ function isSideWorkspaceAddPayload(value: unknown): value is SideWorkspaceInput 
   return true
 }
 
+/** REQ-I32 `workspace.sides.set` folder row. */
+function isWorkspaceSideFolder(value: unknown): value is SideWorkspaceInput {
+  if (!isRecord(value)) return false
+  if (value.kind !== 'local' && value.kind !== 'remote') return false
+  if (!isString(value.path) || value.path.trim() === '') return false
+  for (const key of ['id', 'label'] as const) {
+    if (value[key] !== undefined && !isString(value[key])) return false
+  }
+  return true
+}
+
+/** REQ-I32 `workspace.sides.set` payload: `{ workspacePath, folders }`. */
+function isWorkspaceSidesSetPayload(value: unknown): value is { workspacePath: string; folders: SideWorkspaceInput[] } {
+  if (!isRecord(value)) return false
+  if (!isString(value.workspacePath) || value.workspacePath.trim() === '') return false
+  if (!Array.isArray(value.folders)) return false
+  return value.folders.every(isWorkspaceSideFolder)
+}
+
+/** REQ-I32 `workspace.sides.stage` payload: set payload plus `operationId`. */
+function isWorkspaceSidesStagePayload(value: unknown): value is { workspacePath: string; folders: SideWorkspaceInput[]; operationId: string } {
+  if (!isRecord(value) || !isString(value.operationId) || value.operationId.trim() === '') return false
+  return isWorkspaceSidesSetPayload(value)
+}
+
+/** REQ-I32 operation-id payload: `{ operationId, sessionId? }`. */
+function isWorkspaceSidesOperationPayload(value: unknown): value is { operationId: string; sessionId?: string } {
+  if (!isRecord(value)) return false
+  if (!isString(value.operationId) || value.operationId.trim() === '') return false
+  if (value.sessionId !== undefined && (!isString(value.sessionId) || value.sessionId.trim() === '')) return false
+  return true
+}
+
 /** REQ-I11 `session.conn.*` payload: `{ sessionId, id }` (one machine). */
 function isSessionConnIdPayload(value: unknown): value is { sessionId: string; id: string } {
   return isRecord(value)
@@ -317,6 +356,12 @@ export const CHANNEL_ENDPOINTS = [
   'session.ws.add',
   'session.ws.update',
   'session.ws.remove',
+  'session.ws.defaultState',
+  'session.ws.setDefault',
+  'workspace.sides.set',
+  'workspace.sides.stage',
+  'workspace.sides.abort',
+  'workspace.sides.commit',
   'session.conn.list',
   'session.conn.connect',
   'session.conn.disconnect',
@@ -417,6 +462,30 @@ export function apply(ctx: Context, config: WebChannelConfig): void {
     if (registry().get(route.id) === undefined) {
       throw new Error(`dsw: ${t('rpc.unknownMachine', { id: route.id })}`)
     }
+  }
+  /** Canonicalize REQ-I32 extra folders and require registered remote machines. */
+  const normalizeWorkspaceSideFolders = (folders: readonly SideWorkspaceInput[]): SideWorkspaceInput[] => {
+    const normalized: SideWorkspaceInput[] = []
+    for (const folder of folders) {
+      let path = folder.path
+      if (folder.kind === 'remote') {
+        const rootKey = remoteSideRootKey(folder.path)
+        if (rootKey === null) {
+          throw new Error(`dsw: ${t('rpc.sideWsPathRemote', { path: JSON.stringify(folder.path) })}`)
+        }
+        requireRemoteMachine(rootKey)
+        path = rootKey
+      } else if (normalizeSideRootKey('local', folder.path) === null) {
+        throw new Error(`dsw: ${t('rpc.sideWsPathLocal', { path: JSON.stringify(folder.path) })}`)
+      }
+      normalized.push({
+        ...(folder.id !== undefined ? { id: folder.id } : {}),
+        kind: folder.kind,
+        path,
+        ...(folder.label !== undefined ? { label: folder.label } : {}),
+      })
+    }
+    return normalized
   }
   /**
    * REQ-I11: the connected-machine store the `session.conn.*` endpoints write —
@@ -757,6 +826,18 @@ export function apply(ctx: Context, config: WebChannelConfig): void {
           if (!isString(input.sessionId) || input.sessionId.trim() === '') {
             throw new Error('bad-request: session.ws.list needs sessionId')
           }
+          // REQ-I32: the panel may open before the first prompt assembly.
+          // Inherit against workspace membership / header.cwd, never the
+          // projected cwd the client may send (no-op when already seeded).
+          const inheritPath = sessionListInheritPathOf(
+            ctx,
+            sides(),
+            input.sessionId,
+            isString(input.cwd) ? input.cwd : undefined,
+          )
+          if (inheritPath !== undefined) {
+            sides().inheritWorkspaceDefaults(input.sessionId, inheritPath)
+          }
           return { ok: true, value: { items: sides().listFor(input.sessionId) } }
         }
         case 'session.ws.add': {
@@ -807,6 +888,53 @@ export function apply(ctx: Context, config: WebChannelConfig): void {
             throw new Error('bad-request: session.ws.remove needs sessionId')
           }
           return { ok: true, value: { removed: sides().detach(input.sessionId, input.rootKey) } }
+        }
+        case 'session.ws.defaultState': {
+          const input = requirePayload(payload, isSessionConnListPayload, 'session.ws.defaultState')
+          return { ok: true, value: sessionDefaultStateOf(ctx, sides(), input.sessionId) }
+        }
+        case 'session.ws.setDefault': {
+          // The client sends only sessionId. The side-root list and workspace
+          // key are read on the server so a stale panel cannot write the wrong
+          // defaults, and a session that left blank while the panel was open
+          // still writes only this session's current list.
+          const input = requirePayload(payload, isSessionConnListPayload, 'session.ws.setDefault')
+          try {
+            return { ok: true, value: sessionSetDefaultFromSession(ctx, sides(), input.sessionId) }
+          } catch (error) {
+            if (error instanceof Error && error.message === SESSION_NOT_IN_WORKSPACE) {
+              throw new Error(`dsw: ${t('rpc.sideWsNoWorkspace')}`)
+            }
+            throw error
+          }
+        }
+        case 'workspace.sides.set': {
+          // REQ-I32: immediately replace a workspace's live default side
+          // directories. The picker stages instead (`workspace.sides.stage`)
+          // so a failed create cannot overwrite the previous list.
+          const input = requirePayload(payload, isWorkspaceSidesSetPayload, 'workspace.sides.set')
+          if (normalizeWorkspaceKey(input.workspacePath) === null) {
+            throw new Error(`dsw: ${t('rpc.workspacePathInvalid', { path: JSON.stringify(input.workspacePath) })}`)
+          }
+          return { ok: true, value: { items: sides().setWorkspaceDefaults(input.workspacePath, normalizeWorkspaceSideFolders(input.folders)) } }
+        }
+        case 'workspace.sides.stage': {
+          // REQ-I32: stage extras without replacing live defaults. The first
+          // new session commits the staged list; a failed create leaves the
+          // previous workspace defaults in place.
+          const input = requirePayload(payload, isWorkspaceSidesStagePayload, 'workspace.sides.stage')
+          if (normalizeWorkspaceKey(input.workspacePath) === null) {
+            throw new Error(`dsw: ${t('rpc.workspacePathInvalid', { path: JSON.stringify(input.workspacePath) })}`)
+          }
+          return { ok: true, value: { items: sides().stageWorkspaceDefaults(input.workspacePath, normalizeWorkspaceSideFolders(input.folders), input.operationId) } }
+        }
+        case 'workspace.sides.abort': {
+          const input = requirePayload(payload, isWorkspaceSidesOperationPayload, 'workspace.sides.abort')
+          return { ok: true, value: { aborted: sides().abortStagedWorkspaceDefaults(input.operationId) } }
+        }
+        case 'workspace.sides.commit': {
+          const input = requirePayload(payload, isWorkspaceSidesOperationPayload, 'workspace.sides.commit')
+          return { ok: true, value: { items: sides().commitStagedWorkspaceDefaults(input.operationId, input.sessionId) } }
         }
         case 'session.conn.list': {
           // REQ-I11: the session's CONNECTED machine ids — `{ items: string[] }`

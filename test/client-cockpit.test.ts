@@ -34,6 +34,7 @@ import {
   asConnectedIds,
   asMachine,
   asMachineRows,
+  asSideDefaultState,
   asSideRows,
   cockpitViewOf,
   machineEndpointOf,
@@ -237,6 +238,11 @@ test('wire parsing drops junk instead of building rows it cannot name', () => {
   assert.deepEqual(asConnectedIds({ items: ['c1', '', ' c1 ', 5, 'c2'] }), ['c1', 'c2'])
   assert.deepEqual(asConnectedIds(undefined), [])
   assert.deepEqual(normalizeIds(['c1', 'c1', '', 1, 'c2']), ['c1', 'c2'])
+  assert.deepEqual(asSideDefaultState({ available: true, matches: true, workspaceKey: '/main' }), {
+    available: true, matches: true, workspaceKey: '/main',
+  })
+  assert.deepEqual(asSideDefaultState({ available: false }), { available: false, matches: false, workspaceKey: null })
+  assert.deepEqual(asSideDefaultState(null), { available: false, matches: false, workspaceKey: null })
 })
 
 test('the machine endpoint line stays honest about the fields it has', () => {
@@ -264,4 +270,15 @@ test('the panel derives through cockpit.ts and re-reads the connected store', ()
   assert.match(panel, /pickOnly/)
   // BUG-30: 0.2.2 clips the header action row, so the overlay must leave it.
   assert.match(panel, /createPortal\(panel, document\.body\)/)
+  // Set-as-default sends only sessionId; the server reads the list and workspace key.
+  assert.match(panel, /'session\.ws\.setDefault', \{ sessionId \}/)
+  assert.match(panel, /'session\.ws\.defaultState', \{ sessionId \}/)
+  assert.doesNotMatch(panel, /session\.ws\.setDefault'[\s\S]*folders/)
+})
+
+test('blank-session hero registers the same workspace entry as the header', () => {
+  const client = readFileSync(join(REPO, 'src', 'client', 'index.ts'), 'utf-8')
+  assert.match(client, /conversation\.session\.header\.actions/)
+  assert.match(client, /conversation\.hero\.options/)
+  assert.match(client, /SideWorkspacesAction/)
 })

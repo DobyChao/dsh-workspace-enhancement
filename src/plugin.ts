@@ -151,4 +151,28 @@ export function apply(ctx: Context, config: Config): void {
   // upload promise resolves. No-op when the host has no fileUploads service.
   installRemoteSessionUploads(ctx)
   installBrowserTerminalRouting(ctx)
+  // REQ-I32: inherit workspace default side dirs on new sessions. Installed
+  // after the mixed-provider try/catch so a fallback mount still seeds.
+  installWorkspaceDefaultInheritance(ctx)
+}
+
+/**
+ * REQ-I32: when a new agent/session starts, copy the workspace's default side
+ * directories into the session store if that session has no explicit
+ * attachments yet. Effect-bound so unload removes the listener.
+ */
+function installWorkspaceDefaultInheritance(ctx: Context): void {
+  if (typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
+  const onCreated = (payload: {
+    agent?: { session?: { header?: { id?: string; cwd?: string } } }
+  }): void => {
+    const header = payload.agent?.session?.header
+    const sessionId = header?.id
+    const cwd = header?.cwd
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') return
+    if (typeof cwd !== 'string' || cwd.trim() === '') return
+    const store = ctx.get('sideWorkspaces', false) as SessionSideWorkspaceStore | undefined
+    store?.inheritWorkspaceDefaults(sessionId, cwd)
+  }
+  ctx.effect(() => ctx.on('agent/created' as never, onCreated as never), 'dsw workspace default side dirs')
 }

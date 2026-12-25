@@ -43,9 +43,10 @@
 
 | 槽位 | 组件 | 作用 |
 |---|---|---|
-| `conversation.hero.workspace.directoryFlow` + `sidebar.workspaces.directoryFlow` | `SshWorkspaceFlow` | 添加工作区目录流 |
+| `conversation.hero.workspace.directoryFlow` + `sidebar.workspaces.directoryFlow` | `SshWorkspaceFlow` | 添加工作区目录流。默认单文件夹一步确认；「多文件夹」可选 1 个主文件夹 + N 个源文件夹（`REQ-I32`） |
 | `settings.section` | `RemoteWorkspaceSettingsPage` | 设置页机器管理 |
 | `conversation.session.header.actions` | `SideWorkspacesAction` | 标题栏「工作区」按钮与副工作区面板。0.2.2 起弹层 portal 到 `document.body`（标题簇 `overflow: clip` 会裁掉原地 `fixed`） |
+| `conversation.hero.options` | `SideWorkspacesAction` | 空白新会话页的同一「工作区」入口。0.3.0-rc.4 在空白会话隐藏标题栏 actions，发消息后 hero 卸掉，不会出现两个入口 |
 | `conversation.session.header.utilities`（`REMOTE_STATUS_SLOT`） | `RemoteStatusAction` | 会话头远程状态 |
 
 会话栏分组行没有官方槽位（Session 行 0.1.7 起有槽，本插件不迁）。分组行徽标由 `installRowBadges` 注入，优先按 `data-row-key` 对齐，没有该属性时回退标题（ADR-0011）。侧栏列出远程机器、添加工作区里的已保存连接和 SSH 配置主机，或远程会话打开时自动探测。SSH 配置主机里已经保存过的连接复用该机器的探测；只存在于 `~/.ssh/config` 的别名走 `config.probe`，不写入注册表。重新检测在检测中、可连接、不可连接都保留，控件是刷新图标（悬停仍说明「重新检测并尝试连接」），会话头和设置页同样。工作区悬停卡没有槽位，行层把占位 cwd 改写成服务器和远端真实路径。被动探测不把未见过的主机密钥写入 known_hosts（已记录的密钥对不上则不可连接，悬停提示主机密钥已变更，和网络不通分开）；连接和添加机器仍按 accept-new 记录。可达性文案是检测中 / 可连接 / 不可连接，和会话里的「已连接」分开。本机目录列举走可选服务 `uiWorkspace`，不走 `workspaces`（BUG-3）。
@@ -58,7 +59,7 @@
 
 ## 3. 模块地图
 
-`src/` 现 **98** 个文件：宿主 57、客户端 37、词典 4。下表按职责分组，不堆导出清单。
+`src/` 现 **106** 个 TypeScript 文件：宿主 68、客户端 34、词典 4。下表按职责分组，不堆导出清单。
 
 ### 3.1 宿主
 
@@ -69,7 +70,7 @@
 | 远程组件（代码中称 core） | `core-protocol.ts` `core-client.ts` `core-fake.ts` `core-session.ts` `core-hub.ts` `core-fs.ts` `core-process.ts` `core-deploy.ts` `core-upgrade-reminder.ts` `gzip-tar.ts` | 成帧 RPC、jail 身份、会话缓存、围栏档 fs/spawn、设置页部署、过期兼容核心的每轮一次升级提示、宿主侧 gzip/ustar |
 | 注册表与密钥 | `registry.ts` `hostkey.ts` `credential.ts` | machines.json、TOFU、OS 钥匙串、`~/.ssh/config` |
 | 混合门面 | `mixed.ts` | `ctx.subprocess` / `ctx.fs` 的唯一实现：按 cwd / targetKey 路由 |
-| 会话状态 | `session-workspaces.ts` `session-connections.ts` `session-remote-context.ts` `remote-component-context.ts` | 副根清单、本会话已连接机器、每台机器的组件是否生效、提示注入判定 |
+| 会话状态 | `session-workspaces.ts` `session-workspace-path.ts` `session-message-presence.ts` `session-connections.ts` `session-remote-context.ts` `remote-component-context.ts` | 副根清单、工作区归属 key、会话是否已开始对话、本会话已连接机器、每台机器的组件是否生效、提示注入判定 |
 | 远程策略 | `remote-approval-gate.ts` `remote-sandbox.ts` `remote-sandbox-fence.ts` `remote-policy.ts` `remote-confine.ts` | 审批门；远程组件拒绝文案与 bwrap 档位常量；会话 `/permission`→远程组件 `--sandbox`；远程 cwd 上 confine 短路 |
 | 通道与工具 | `web.ts` `web-channel.ts` `tools.ts` `exec-tools.ts` `model-prompts.ts` `prompt-orders.ts` | `/api/dsw/*`、`sw_*`、win32 `bash`、model-facing 英文常量、提示段 order |
 
@@ -78,9 +79,9 @@
 | 组 | 文件 | 职责 |
 |---|---|---|
 | 入口 | `index.ts` | 词典、槽位、行徽标层 |
-| 添加工作区 | `flow.tsx` `form.tsx` `flow.module.css` `local-directory.ts` `browse-path.ts` | 连接侧栏 + 目录浏览；路径可输入、左右可拖；本机目录走 `uiWorkspace` |
+| 添加工作区 | `flow.tsx` `form.tsx` `flow.module.css` `local-directory.ts` `browse-path.ts` `browse-target.ts` `multi-folder.ts` `multi-folder-confirm.ts` | 连接侧栏 + 目录浏览；路径可输入、左右可拖；本机目录走 `uiWorkspace`。多文件夹草稿在 `multi-folder.ts`，确认顺序在 `multi-folder-confirm.ts` |
 | 机器表单 | `machine-form.tsx` `machine-payload.ts` `settings.tsx` `core-status.ts` | 共享表单、payload 纯函数、设置页、远程组件状态文案 |
-| 副工作区 | `side-workspaces.tsx` `side-workspaces.module.css` | 标题栏按钮与面板 |
+| 副工作区 | `side-workspaces.tsx` `side-workspaces.module.css` | 标题栏 / 空白页按钮与面板；「设为默认」只提交 sessionId |
 | 状态与徽标 | `status.tsx` `status-detail.ts` `probe-schedule.ts` `recheck.ts` `config-host-status.ts` `row-badges.ts` `row-match.ts` `remote-status.ts` `remote-status-entry.tsx` `route-id.ts` `conn-state.ts` `workspace-hover.ts` | 可达性探测调度、刷新图标、主机密钥变更提示、SSH 配置主机探测、`data-row-key` 行匹配、行增辉、工作区悬停改写、会话头远程状态 |
 | 远程文件 | `remote-files.ts` `remote-files-panel.tsx` `remote-files.module.css` `better-sidebar.ts` | 上传/产物树与预览；optional peer 的 tab 注册 |
 | 驾驶舱 / UI | `cockpit.ts` `ui.ts` `icons.tsx` | 会话连接驾驶舱纯逻辑、无障碍、图标 |
@@ -98,12 +99,12 @@
 | 混合门面与路由 | Cordis 同名服务只能注册一次，故聚合行是 `subprocess`/`fs` 的唯一实现。`worldOfCwd` / `worldOfTargetKey` 判定 local vs remote；`resolve`/`lstat` 先看副根。`resolveExecutable` 恒走本地。`remoteArgvOf` 把 Windows 程序名削成裸名，并把参数里的占位路径和 `ssh://` 改写成远端 POSIX（`BUG-28`）。 | `mixed.ts` |
 | 注册表与 `ssh://` | `ctx.sshRegistry` 是机器宇宙的唯一真相。持久化 `<dsh home>/remote-workspaces/machines.json`。路由 `ssh://<id>/<path>`，以及本地占位树 `dsw-routes/`（旧 `dsh-ssh-routes/` 仍为活会话服务）。 | `registry.ts` `transport.ts` |
 | 会话连接门 | `sw_connect` 只接受**已注册**机器 id（`machines: string[]`），决定本会话看见哪些远程工具与提示。凭据永不进模型参数面。这是可见性门，不是强制门。 | `session-connections.ts` [ADR-0021](./decisions/ADR-0021-session-machine-connections.md) |
-| 副工作区 | 声明清单：挂/卸 + label + 远程根路由；无独立权限档（`/permission` 整会话一档）。WW 下与主根同权（[ADR-0028](./decisions/ADR-0028-region-permission-matrix.md) §5，`REQ-I24`）：本机副根按目标路径/命令 cwd 把本次策略的 `workspaceRoot` 换成该根（`side-root-policy.ts`）；远程副根每根一条 serve（`core-hub.ts` `sideRootsOf`）。兄弟根一次调用只认一个，跨根写要提权。 | `session-workspaces.ts` `side-root-policy.ts` [ADR-0019](./decisions/ADR-0019-side-workspace-permission-retirement.md) |
+| 副工作区 | 声明清单：挂/卸 + label + 远程根路由；无独立权限档（`/permission` 整会话一档）。WW 下与主根同权（[ADR-0028](./decisions/ADR-0028-region-permission-matrix.md) §5，`REQ-I24`）：本机副根按目标路径/命令 cwd 把本次策略的 `workspaceRoot` 换成该根（`side-root-policy.ts`）；远程副根每根一条 serve（`core-hub.ts` `sideRootsOf`）。兄弟根一次调用只认一个，跨根写要提权。`REQ-I32`：多文件夹创建按操作 id 把非主文件夹暂存到 `pendingOperations`；主目录路由失败则不暂存。继承只读已提交的 `workspaces`。该次 `workspaces.create({ path })` 成功返回后才按操作 id 提交；失败只 abort 该操作。仅自动继承且尚未开始对话的空白会话会换成新默认副目录；已经发过消息的会话、以及用户明确挂/卸过的会话不改。是否已开始对话以宿主会话日志为准（出现 `turn/start` 或用户/助手消息）；重启后读 `<dsh home>/sessions` 的 JSONL 或 SQLite，读不到就保持旧会话不动。面板里增删副目录只改当前会话；「设为默认」由服务端按 `sessionId` 读取该会话列表，工作区 key 取宿主 `workspaceRegistry` 的 `sessionIds` 归属 path，服务不可用时退回不可变的 `header.cwd`（本机路径、Windows 大小写、远程占位对应的 `ssh://` key），不用 `workingDirectory` 投影，再调用 `setWorkspaceDefaults`。会话不属于任何工作区时按钮禁用。 | `session-workspaces.ts` `side-root-policy.ts` [ADR-0019](./decisions/ADR-0019-side-workspace-permission-retirement.md) |
 | 审批门 | 混合 subprocess 远程分支上的可选门（`remoteApproval: off\|human\|ai`，默认 `off`）。拦 shell 形状的 spawn 与远程终端；SFTP 写路径不设门。 | `remote-approval-gate.ts` [ADR-0020](./decisions/ADR-0020-remote-approval-gate.md) |
 | 远端围栏 | 一次命令围不围栏，看这次 argv 上有没有 confine 标记，不看会话档本身（ADR-0031）。围栏档会 confine 并记下这份 argv；`danger-full-access` 跳过 confine，无标记就是 `--sandbox off`。混合门面改写 argv 时把已有标记搬过去（`BUG-25`）；模型另造的同内容数组仍然对不上。有 Linux 组件则文件、命令、浏览走组件 RPC。没有组件时，围栏档的写和命令拒绝、读降 SFTP；完全权限退回 SFTP 和裸 SSH。组件缺了、版本过了线，或 sha256 不在历次官方发布的白名单里，`sw_connect` 和围栏档第一次使用直接换成这份插件自带的，不弹审批（`BUG-26` / `BUG-27`）。同一条 major.minor 且哈希在名单里就继续用，不用逐台再部署。已是当前版本且哈希已知则不装。人开的终端没有标记，所以放行；模型侧 persistent shell 有标记，围栏档拒绝。运行时上下文 `dsw-session-workspace` 列出本会话每一台已连接机器（含 cwd 上的主工作区）的组件是否生效：同一条 major.minor 且哈希已知（或这次探测没算哈希）为生效；缺了、跨线、读不出或名单外为未生效。探测缓存在进程内，部署成功后清掉。同一份上下文还写当前有效目录的远端路径和本地占位路径，并按这次装配的有效 cwd 重算（`sw_use_machine` 换机器后下一份快照会换）。同机副根写成 POSIX 路径；另一台机器仍用 `ssh://`。bubblewrap 和 Landlock 都不可用时，围栏档只能读；写入和命令的拒绝要求用完全权限重试，审批提示问用户。这类环境失败下一次 require 会重开一次 serve，仍失败则约 15 秒内不再开（`BUG-31`）；版本、溯源和缺组件的失败仍要 close 或重新部署才清。组件行由 context provider 读探测缓存写出：宿主发请求前会按 provider 重渲染，只在 assemble 里追加留不住（`BUG-29`）。官方 grep/glob 在 Windows 上对 `rg` 打出的 POSIX 绝对路径做 `path.relative` 时会加成当前盘符；远程 `rg` 的标准输出在进收集器前改写成占位路径（`BUG-28`）。逐格见 §4.1。 | `core-*.ts` `core/` `remote-policy.ts` `remote-confine.ts` `remote-confine-policy.ts` `remote-component-context.ts` [ADR-0031](./decisions/ADR-0031-remote-fence-confine-policy.md) [ADR-0025](./decisions/ADR-0025-remote-session-sandbox.md) [ADR-0024](./decisions/ADR-0024-remote-core-protocol.md) |
-| 浏览器通道 | 官方共享 `/api` 上的精确 Fetch 路由 `/api/dsw/<endpoint>`（`connection.fetch.register`）。端点清单以 `web.ts` 的 `CHANNEL_ENDPOINTS` 为准，含 `session.ws.*`、`session.conn.*`、`core.deploy` / `core.status`。 | `web.ts` `web-channel.ts` [ADR-0018](./decisions/ADR-0018-browser-channel-on-shared-api.md) |
+| 浏览器通道 | 官方共享 `/api` 上的精确 Fetch 路由 `/api/dsw/<endpoint>`（`connection.fetch.register`）。端点清单以 `web.ts` 的 `CHANNEL_ENDPOINTS` 为准，含 `session.ws.*`、`workspace.sides.set` / `stage` / `abort` / `commit`、`session.conn.*`、`core.deploy` / `core.status`。 | `web.ts` `web-channel.ts` [ADR-0018](./decisions/ADR-0018-browser-channel-on-shared-api.md) |
 | 核心升级提示 | 远程工具调用若落到一台已探测、版本门仍接受、但不是随包 `CORE_ARTIFACT_VERSION` 的机器，`tools/post-execute` 在该轮第一次这样的结果上追加英文升级提示（`sw_connect` 或设置页部署）。未安装、跨线拒绝、版本已一致、以及本地工具调用不提示。结构化 `value` 保持原样。 | `core-upgrade-reminder.ts` [ADR-0014](./decisions/ADR-0014-model-facing-prompts-are-english.md) |
-| `sw_*` 工具 | `sw_status` / `sw_connect` / `sw_exec`；win32 宿主按会话 cwd 注入 `bash`（本地不出现，远程 Linux 工作区才注册）。实验性 `sw_use_machine`（`REQ-I31`）仅在设置页开关开启且宿主有 `workingDirectory` 服务（0.2.1+）时注册，经宿主 `workingDirectory.set` 切换本会话机器。工作区目录是会话 cwd（**投影优先、header 兜底**，`effectiveCwdOf`），不是工具。提示按会话事实按需注入。段位跟官方 named order：`sw-remote` 在 `TOOL_BASH` 前 10，win32 `tool:bash` 占 `TOOL_BASH`，`tool:sw-exec` 在 `TOOL_PWSH` 后 10；运行时上下文 `dsw-session-workspace` 在 `WORKING_DIRECTORY` 后 1。缺 getter 时回退 990 / 1000 / 1020 / 101。POSIX 不注册 `tool:bash`。注册表里还有既未连到本会话、也不是当前远程机器的机器时，运行时上下文只列出这些机器，并说明官方 read/edit/glob/grep 用 `ssh://<id>/<绝对 POSIX 路径>` 直达，不必先连接或声明副根；只在任务需要时才访问。首次访问用已存凭据建连，默认 accept-new 把主机指纹写入 `known_hosts.json`；围栏档下首次访问（包括读）可能部署组件；组件打不开或部署不了时，读退回 SFTP。命令仍用 sw_exec。`sw_connect` 替换整组连接，提示不引导为了读文件去调用它。已连接机器不重复出现。当前远程机器仍用 POSIX 路径；本地会话不写「当前远程机器不在清单里」。没有这类机器时纯本地会话仍零注入（UX-20）。远程会话写明搜索用 grep 和 glob，不要用 bash 的 find、grep 或 rg（`BUG-28`）。 | `tools.ts` `exec-tools.ts` `use-machine-tool.ts` `model-prompts.ts` [ADR-0027](./decisions/ADR-0027-sunset-sw-pick-workspace.md) [ADR-0014](./decisions/ADR-0014-model-facing-prompts-are-english.md) [REQ-I31 笔记](./notes/REQ-I31-switch-machine.md) |
+| `sw_*` 工具 | `sw_status` / `sw_connect` / `sw_exec`；win32 宿主按会话 cwd 注入 `bash`（本地不出现，远程 Linux 工作区才注册）。实验性 `sw_use_machine`（`REQ-I31`）仅在设置页开关开启且宿主有 `workingDirectory` 服务（0.2.1+）时注册，经宿主 `workingDirectory.set` 切换本会话机器。工作区目录是会话 cwd（**投影优先、header 兜底**，`effectiveCwdOf`），不是工具。提示按会话事实按需注入。段位跟官方 named order：`sw-remote` 在 `TOOL_BASH` 前 10，win32 `tool:bash` 占 `TOOL_BASH`，`tool:sw-exec` 在 `TOOL_PWSH` 后 10；运行时上下文 `dsw-session-workspace` 在 `WORKING_DIRECTORY` 后 1。缺 getter 时回退 990 / 1000 / 1020 / 101。POSIX 不注册 `tool:bash`。注册表里还有既未连到本会话、也不是当前远程机器的机器时，运行时上下文只列出这些机器，并说明官方 read/edit/glob/grep 用 `ssh://<id>/<绝对 POSIX 路径>` 直达，不必先连接或声明副根；只在任务需要时才访问。首次访问用已存凭据建连，默认 accept-new 把主机指纹写入 `known_hosts.json`；围栏档下首次访问（包括读）可能部署组件；组件打不开或部署不了时，读退回 SFTP。命令仍用 sw_exec。`sw_connect` 替换整组连接，提示不引导为了读文件去调用它。已连接机器不重复出现。当前远程机器仍用 POSIX 路径；本地会话不写「当前远程机器不在清单里」。没有这类机器时纯本地会话仍零注入（UX-20）。远程会话写明搜索用 grep 和 glob，不要用 bash 的 find、grep 或 rg（`BUG-28`）。 | `tools.ts` `exec-tools.ts` `use-machine-tool.ts` `model-prompts.ts` [ADR-0027](./decisions/ADR-0027-sunset-sw-pick-workspace.md) [ADR-0014](./decisions/ADR-0014-model-facing-prompts-are-english.md) [REQ-I31 笔记](./notes/REQ-I31-switch-machine.md)
 | i18n | 人类面走 `dsw` 词典（设置页 Language）；系统提示与工具 schema 是英文常量（ADR-0014 / `UX-6`）。执行错误与工具输出仍按宿主语言。 | `src/locale/` `src/tool-schema.ts` [ADR-0010](./decisions/ADR-0010-runtime-i18n-dsw-namespace.md) [ADR-0014](./decisions/ADR-0014-model-facing-prompts-are-english.md) |
 
 ### 4.1 权限真值表（AUDIT-7）

@@ -1,7 +1,7 @@
 # 项目状态（生成文件，请勿手改）
 
 > 由 `npm run status` 从 git / package.json / test/ / docs/backlog.md 生成。
-> 生成时间：2026-12-22 16:36 UTC · 唯一待办真相源：`docs/backlog.md`
+> 生成时间：2026-12-25 02:05 UTC · 唯一待办真相源：`docs/backlog.md`
 
 ## 版本与提交
 
@@ -10,16 +10,16 @@
 | package.json 版本 | `0.3.0` |
 | npm 已发布版本 | `0.3.0` |
 | 最新 tag | `v0.3.0` |
-| 分支 / HEAD | `cursor/docs-backlog-positioning-465e` / `df238ce` |
-| HEAD 提交 | `docs(backlog): close merged items and accept ADR-0029 A-prime` (2026-12-22) |
-| 与远端 | 1 ahead / 0 behind origin/master |
+| 分支 / HEAD | `cursor/req-i32-multi-folder-69f8` / `38a2c91` |
+| HEAD 提交 | `merge master into REQ-I32 branch` (2026-12-25) |
+| 与远端 | 10 ahead / 0 behind origin/master |
 
 ## 质量
 
 | 项 | 值 |
 |---|---|
-| 单测文件 | 96 |
-| 单测用例（静态计数） | 865 |
+| 单测文件 | 101 |
+| 单测用例（静态计数） | 932 |
 | E2E 场景文件 | 8 |
 | ADR | 32 |
 | 轮次报告 | 62 |
@@ -28,10 +28,10 @@
 
 | 状态 | 数量 |
 |---|---|
-| `todo` | 11 |
+| `todo` | 8 |
 | `doing` | 1 |
 | `blocked` | 3 |
-| `done` | 126 |
+| `done` | 129 |
 | `shipped` | 17 |
 | `dropped` | 17 |
 

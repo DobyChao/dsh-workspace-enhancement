@@ -87,10 +87,27 @@ export function sessionWorkspaceContextOf(
   // `working_directory` change must move the remote-world facts with it.
   const cwd = effectiveCwdOf(projections?.(), agent?.session, agent?.session?.header.cwd)
   const sessionId = agent?.session?.header.id
+  const sideStore = store?.()
+  // REQ-I32: prompt assembly is the first host read of a new session's sides
+  // on hosts where `agent/created` did not run. Inherit against the immutable
+  // creation cwd — the workingDirectory projection may already have moved.
+  // Prompt facts below still follow the effective cwd. Inherit is a no-op
+  // when the session already has explicit attachments. Fake test stores omit
+  // the method.
+  const creationCwd = agent?.session?.header.cwd
+  if (
+    sessionId !== undefined
+    && typeof creationCwd === 'string'
+    && creationCwd.trim() !== ''
+    && sideStore !== undefined
+    && typeof sideStore.inheritWorkspaceDefaults === 'function'
+  ) {
+    sideStore.inheritWorkspaceDefaults(sessionId, creationCwd)
+  }
   return {
     ...(cwd !== undefined ? { cwd } : {}),
     ...(sessionId !== undefined ? { sessionId } : {}),
-    sides: sessionId !== undefined ? (store?.()?.listFor(sessionId) ?? []) : [],
+    sides: sessionId !== undefined ? (sideStore?.listFor(sessionId) ?? []) : [],
   }
 }
 
