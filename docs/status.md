@@ -1,7 +1,7 @@
 # 项目状态（生成文件，请勿手改）
 
 > 由 `npm run status` 从 git / package.json / test/ / docs/backlog.md 生成。
-> 生成时间：2026-12-25 02:05 UTC · 唯一待办真相源：`docs/backlog.md`
+> 生成时间：2026-12-25 02:10 UTC · 唯一待办真相源：`docs/backlog.md`
 
 ## 版本与提交
 
@@ -10,16 +10,16 @@
 | package.json 版本 | `0.3.0` |
 | npm 已发布版本 | `0.3.0` |
 | 最新 tag | `v0.3.0` |
-| 分支 / HEAD | `cursor/req-i32-multi-folder-69f8` / `38a2c91` |
-| HEAD 提交 | `merge master into REQ-I32 branch` (2026-12-25) |
-| 与远端 | 10 ahead / 0 behind origin/master |
+| 分支 / HEAD | `HEAD` / `be918db` |
+| HEAD 提交 | `fix(ssh): retry SFTP open after a failed channel` (2026-12-25) |
+| 与远端 | 1 ahead / 0 behind origin/master |
 
 ## 质量
 
 | 项 | 值 |
 |---|---|
-| 单测文件 | 101 |
-| 单测用例（静态计数） | 932 |
+| 单测文件 | 102 |
+| 单测用例（静态计数） | 938 |
 | E2E 场景文件 | 8 |
 | ADR | 32 |
 | 轮次报告 | 62 |
@@ -29,7 +29,7 @@
 | 状态 | 数量 |
 |---|---|
 | `todo` | 8 |
-| `doing` | 1 |
+| `doing` | 2 |
 | `blocked` | 3 |
 | `done` | 129 |
 | `shipped` | 17 |
