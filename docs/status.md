@@ -10,9 +10,9 @@
 | package.json 版本 | `0.3.1` |
 | npm 已发布版本 | `0.3.0` |
 | 最新 tag | `v0.3.0` |
-| 分支 / HEAD | `cursor/release-0.3.1-a25b` / `b970d95` |
-| HEAD 提交 | `Merge pull request #121 from DobyChao/dot/ci-consolidate-upstream-alerts` (2026-12-25) |
-| 与远端 | in sync with origin/master |
+| 分支 / HEAD | `cursor/release-0.3.1-a25b` / `2748e48` |
+| HEAD 提交 | `chore(release): prepare 0.3.1` (2026-12-25) |
+| 与远端 | 1 ahead / 0 behind origin/master |
 
 ## 质量
 
