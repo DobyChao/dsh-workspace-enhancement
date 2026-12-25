@@ -10,9 +10,9 @@
 | package.json 版本 | `0.3.0` |
 | npm 已发布版本 | `0.3.0` |
 | 最新 tag | `v0.3.0` |
-| 分支 / HEAD | `HEAD` / `9fb2c6a` |
-| HEAD 提交 | `docs(status): refresh generated snapshot after rebasing BUG-33` (2026-12-25) |
-| 与远端 | 5 ahead / 0 behind origin/master |
+| 分支 / HEAD | `cursor/fix-bug-33-sftp-retry-4982` / `40b3a77` |
+| HEAD 提交 | `docs(status): refresh generated snapshot after rebasing onto #118` (2026-12-25) |
+| 与远端 | 6 ahead / 0 behind origin/master |
 
 ## 质量
 
