@@ -7,6 +7,7 @@
 ### 变更
 
 - **系统提示段对齐官方 order（`REQ-I20`）**：`sw-remote` 改到 `TOOL_BASH - 10`（990），win32 `tool:bash` 改到 `TOOL_BASH`（1000），`tool:sw-exec` 改到 `TOOL_PWSH + 10`（1020），运行时上下文 `dsw-session-workspace` 改到 `WORKING_DIRECTORY + 1`（101）。优先读宿主 `getSectionOrder` / `getContextOrder`；缺方法或非有限返回时用上述数字。POSIX 仍不注册 `tool:bash`，避免与官方段同名冲突。当前目录那一行略收紧，远端路径、占位路径和工具用法仍在。
+- **远程工具结果提醒升级过期但仍兼容的远程组件（`UX-21`）**：已探测到的核心版本若仍被版本门接受、但不是本插件随包的 `CORE_ARTIFACT_VERSION`，该机器上的远程工具调用（含官方文件/搜索/命令与 `sw_*`）会在模型可见结果末尾附一句英文升级提示。同一会话同一轮只提醒一次；未安装、跨线拒绝、或版本已一致时不提醒。结构化 `value` 不改写。
 
 ## [0.3.0](https://github.com/DobyChao/dsh-workspace-enhancement) (2026-12-14)
 
