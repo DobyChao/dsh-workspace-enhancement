@@ -70,7 +70,7 @@
 |---|---|---|---|
 | L1 静态 | 所有 peer 必须声明**同一个**范围（可以是 `||` 联合）；dev 必须是该范围里的一个备选；peer 范围必须带 `-rc.`；宿主包不得进 `dependencies`；**联合范围里每个家族都必须在 `upstream.yml` 里被点名** | `scripts/check.mjs` #6 | 每次 `npm run check` |
 | L2 升级 | Renovate 把 `@deepseek-ai/*` 分组为一个 PR（peer 与 dev 同步升级），禁止自动合并 | `renovate.json` | 每周 |
-| L3 哨兵 | **移动通道** `next` / `alpha` 加每个已声明、且 `next` 不再覆盖的家族的**精确版本通道**，各自重装，跑 typecheck + 全量单测 + 静态闸门 + boot 冒烟；任一红则自动开/更新 issue。**scope watch**（`UPSTREAM-7`）：每周一同一 workflow 比对宿主包 `@deepseek-ai/*` 组成与 `scripts/upstream-baseline.json`，漂移即开 issue（SSH 四包收编单独点名，是 `UPSTREAM-6` 复评触发器）；**desktop watch**（`UPSTREAM-11`）每周一探 monorepo 桌面组合文件（§7.3）——private 桌面包的唯一覆盖 | `.github/workflows/upstream.yml` + `scripts/upstream-watch.mjs` | 每周一 + 每周四（alpha）+ 每日 tag-watch + 手动 |
+| L3 哨兵 | **移动通道** `next` / `alpha` 加每个已声明、且 `next` 不再覆盖的家族的**精确版本通道**，各自重装，跑 typecheck + 全量单测 + 静态闸门 + boot 冒烟；任一红则自动开/更新 issue：所有 pinned 旧家族共用一条跟踪单，next 与 alpha 分开。**scope watch**（`UPSTREAM-7`）：每周一同一 workflow 比对宿主包 `@deepseek-ai/*` 组成与 `scripts/upstream-baseline.json`，漂移即开 issue（SSH 四包收编单独点名，是 `UPSTREAM-6` 复评触发器）；**desktop watch**（`UPSTREAM-11`）每周一探 monorepo 桌面组合文件（§7.3）——private 桌面包的唯一覆盖 | `.github/workflows/upstream.yml` + `scripts/upstream-watch.mjs` | 每周一 + 每周四（alpha）+ 每日 tag-watch + 手动 |
 | L4 运行时 | 能力探测而非版本假设：可选服务 `ctx.get()` 判空、特性探测、双键回退、首用 fail-loud | `src/**`（见下） | 运行期 |
 
 L3 的判读：它红不代表要立刻改代码，而是**代表"上游已经变了，你需要看一眼"**——
@@ -109,7 +109,7 @@ npm 上 `@deepseek-ai/dsh` 家族有三个通道：`latest` → `next`（rc）�
 alpha 已经出现我们**从未依赖过的新包**：`@deepseek-ai/dsh-brand`、`@deepseek-ai/dsh-invariants`
 （`dsh-fs@alpha` 的依赖里可见）——这正是「alpha 内容并入 rc 后我们需要改」的典型形态；
 用户实测「用最新 alpha 装插件会炸」也是同一来源。**判读**：红了不是立刻改代码，而是当天看一眼；
-alpha 的 issue 会一直挂着直到处理（自动开/评论，不用人肉记）。
+兼容性告警由矩阵结束后的单一汇总作业维护：同类 pinned 旧家族共用一条 Issue，next / alpha 独立；失败期间更新一条滚动 Bot 评论，保留原始正文和人工评论。只有组内全部通道完整通过（含真实宿主 boot）才自动关闭，缺失、取消、跳过的通道不算通过。三类 baseline watch 仍独立，只有完整观测确认基线无变化才自动关闭；不自动收窄 peer 范围或认领基线。
 
 > **哨兵盲区的第二形态（2026-09-15 实测，`UPSTREAM-6`）**：上面那类新包还能从**依赖图**里看见，
 > 而 `0.1.6-alpha.1` 首发的 `@deepseek-ai/dsh-ssh` / `dsh-fs-ssh` / `dsh-sandbox-ssh` /

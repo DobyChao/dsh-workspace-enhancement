@@ -35,6 +35,10 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  group: upstream-drift-${{ github.repository }}
+  cancel-in-progress: false
+
 jobs:
   # INFRA-20: the 2026-09-28 `latest` flip to 0.1.7-rc.2 was noticed by the
   # owner's eye, not by a sentinel — the weekly drift only sees a family when
@@ -58,13 +62,18 @@ jobs:
         run: node scripts/upstream-tags.mjs
 
       - name: Open or update the tag-watch issue
-        if: steps.tags.outputs.signal == 'changed'
+        if: steps.tags.outcome == 'success'
         uses: actions/github-script@v7
+        env:
+          WATCH_CHANGED: ${{ steps.tags.outputs.signal }}
         with:
           script: |
             const fs = require('fs')
             const title = '[upstream watch] the @deepseek-ai/dsh dist-tags moved'
-            const body = [
+            const changed = process.env.WATCH_CHANGED === "changed"
+            const { syncAlert, isCurrentDefaultBranch } = await import(require("url").pathToFileURL(require("path").resolve("scripts/upstream-issue-sync.mjs")).href)
+            if (!await isCurrentDefaultBranch(github, context)) return
+            const body = changed ? [
               fs.readFileSync('.tmp/upstream-tags-report.md', 'utf8'),
               '',
               `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
@@ -72,20 +81,8 @@ jobs:
               'This is the tag watch (INFRA-20): dist-tag movement of the HOST package is the family signal (the seam packages\' own latest tags are frozen noise). Daily, deliberately cheap — the weekly drift stays the deep probe.',
               '',
               'See `docs/compatibility.md` §3.1.',
-            ].join('\n')
-            const { data: open } = await github.rest.issues.listForRepo({
-              owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 100,
-            })
-            const existing = open.find(issue => issue.title === title)
-            if (existing) {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner, repo: context.repo.repo, issue_number: existing.number, body,
-              })
-            } else {
-              await github.rest.issues.create({
-                owner: context.repo.owner, repo: context.repo.repo, title, body,
-              })
-            }
+            ].join('\n') : 'Baseline matches. Run: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId
+            await syncAlert({ github, repo: context.repo, title, state: changed ? "failed" : process.env.WATCH_CHANGED === "unchanged" ? "passed" : "unverified", report: body })
 
 
   # UPSTREAM-11: the desktop app is invisible to EVERY sentinel above — its
@@ -113,13 +110,18 @@ jobs:
         run: node scripts/upstream-desktop.mjs
 
       - name: Open or update the desktop-watch issue
-        if: steps.desktop.outputs.signal == 'changed'
+        if: steps.desktop.outcome == 'success'
         uses: actions/github-script@v7
+        env:
+          WATCH_CHANGED: ${{ steps.desktop.outputs.signal }}
         with:
           script: |
             const fs = require('fs')
             const title = '[upstream watch] the desktop composition moved'
-            const body = [
+            const changed = process.env.WATCH_CHANGED === "changed"
+            const { syncAlert, isCurrentDefaultBranch } = await import(require("url").pathToFileURL(require("path").resolve("scripts/upstream-issue-sync.mjs")).href)
+            if (!await isCurrentDefaultBranch(github, context)) return
+            const body = changed ? [
               fs.readFileSync('.tmp/upstream-desktop-report.md', 'utf8'),
               '',
               `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
@@ -127,20 +129,8 @@ jobs:
               'This is the desktop watch (UPSTREAM-11): the private desktop packages never touch npm, so the tag/scope/drift sentinels are all blind to the desktop composition — this file-diff probe is the only coverage.',
               '',
               'See `docs/compatibility.md` §7 and `docs/notes/upstream11-desktop-survey.md`.',
-            ].join('\n')
-            const { data: open } = await github.rest.issues.listForRepo({
-              owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 100,
-            })
-            const existing = open.find(issue => issue.title === title)
-            if (existing) {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner, repo: context.repo.repo, issue_number: existing.number, body,
-              })
-            } else {
-              await github.rest.issues.create({
-                owner: context.repo.owner, repo: context.repo.repo, title, body,
-              })
-            }
+            ].join('\n') : 'Baseline matches. Run: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId
+            await syncAlert({ github, repo: context.repo, title, state: changed ? "failed" : process.env.WATCH_CHANGED === "unchanged" ? "passed" : "unverified", report: body })
 
   # UPSTREAM-7: the drift channels below only reinstall the seam family this
   # repo DECLARES, so a green channel says nothing about packages we do not
@@ -166,13 +156,18 @@ jobs:
         run: node scripts/upstream-watch.mjs
 
       - name: Open or update the scope-watch issue
-        if: steps.watch.outputs.signal == 'changed'
+        if: steps.watch.outcome == 'success'
         uses: actions/github-script@v7
+        env:
+          WATCH_CHANGED: ${{ steps.watch.outputs.signal }}
         with:
           script: |
             const fs = require('fs')
             const title = '[upstream watch] the @deepseek-ai host composition changed'
-            const body = [
+            const changed = process.env.WATCH_CHANGED === "changed"
+            const { syncAlert, isCurrentDefaultBranch } = await import(require("url").pathToFileURL(require("path").resolve("scripts/upstream-issue-sync.mjs")).href)
+            if (!await isCurrentDefaultBranch(github, context)) return
+            const body = changed ? [
               fs.readFileSync('.tmp/upstream-watch-report.md', 'utf8'),
               '',
               `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
@@ -180,20 +175,8 @@ jobs:
               'This is the scope watch (UPSTREAM-7): the drift channels only reinstall the seam family this repo declares, so capability packages outside that list arrive silently unless this check rings.',
               '',
               'See `docs/compatibility.md` §3.1 and `docs/decisions/ADR-0026-upstream-ssh-runtime.md` §5.',
-            ].join('\n')
-            const { data: open } = await github.rest.issues.listForRepo({
-              owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 100,
-            })
-            const existing = open.find(issue => issue.title === title)
-            if (existing) {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner, repo: context.repo.repo, issue_number: existing.number, body,
-              })
-            } else {
-              await github.rest.issues.create({
-                owner: context.repo.owner, repo: context.repo.repo, title, body,
-              })
-            }
+            ].join('\n') : 'Baseline matches. Run: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId
+            await syncAlert({ github, repo: context.repo, title, state: changed ? "failed" : process.env.WATCH_CHANGED === "unchanged" ? "passed" : "unverified", report: body })
 
   drift:
     name: drift (${{ matrix.channel }})
@@ -389,8 +372,8 @@ jobs:
           if [ -z "$WANT" ]; then WANT="${{ matrix.tag }}"; fi
           HOST="$(npm view "@deepseek-ai/dsh@$WANT" version 2>/dev/null | tail -1 | awk '{print $NF}' | tr -d "'" | sed -E 's/.*@//' || true)"
           if [ -z "$HOST" ]; then
-            echo "::warning::@deepseek-ai/dsh has no release on '$WANT' — boot smoke skipped"
-            exit 0
+            echo "::error::@deepseek-ai/dsh host release unavailable on '$WANT' — compatibility is unverified"
+            exit 1
           fi
           echo "boot host: @deepseek-ai/dsh@$HOST"
           npm install --no-save --legacy-peer-deps "@deepseek-ai/dsh@$HOST" 2>&1 | tail -5
@@ -481,44 +464,29 @@ jobs:
           # escape hatch for the 0.1.5 `/dsw` break, is gone with UPSTREAM-3.)
           node scripts/boot-smoke.mjs --cli node_modules/@deepseek-ai/dsh/lib/bin.js
 
-      - name: Open or update the drift issue
-        if: failure()
+  # One writer after ALL matrix jobs: failures in the four pinned lanes
+  # share a tracker, and only a complete green group closes its alert.
+  drift-issues:
+    name: Reconcile upstream drift issues
+    needs: drift
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconcile grouped compatibility alerts
         uses: actions/github-script@v7
-        env:
-          CHANNEL: ${{ matrix.channel }}
-          FAMILY: ${{ steps.family.outputs.family }}
         with:
           script: |
-            const channel = process.env.CHANNEL
-            const title = `[upstream drift] the '${channel}' seam family moved`
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
-            const body = [
-              `The \`${channel}\` probe failed on ${new Date().toISOString().slice(0, 10)}.`,
-              '',
-              `Run: ${runUrl}`,
-              '',
-              `Resolved family:`,
-              '',
-              '```',
-              process.env.FAMILY || '(see the run log)',
-              '```',
-              '',
-              channel === 'alpha'
-                ? 'This is the EARLY WARNING channel: alpha content will be promoted to rc, so a break here becomes a break we must fix before the next rc bump.'
-                : 'This is the family our peers already anchor — the break is live.',
-              '',
-              'See `docs/compatibility.md`.',
-            ].join('\n')
-            const { data: open } = await github.rest.issues.listForRepo({
-              owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 100,
+            const { classifyDrift, renderDriftReport, syncAlert, isCurrentDefaultBranch } = await import(require("url").pathToFileURL(require("path").resolve("scripts/upstream-issue-sync.mjs")).href)
+            if (!await isCurrentDefaultBranch(github, context)) return
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              ...context.repo, run_id: context.runId, filter: 'latest', per_page: 100,
             })
-            const existing = open.find(issue => issue.title === title)
-            if (existing) {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner, repo: context.repo.repo, issue_number: existing.number, body,
-              })
-            } else {
-              await github.rest.issues.create({
-                owner: context.repo.owner, repo: context.repo.repo, title, body,
-              })
+            const runUrl = context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId
+            for (const group of classifyDrift(jobs)) {
+              await syncAlert({ github, repo: context.repo, title: group.title, state: group.state, report: renderDriftReport(group, runUrl) })
             }

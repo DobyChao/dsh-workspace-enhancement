@@ -168,7 +168,8 @@ async function main() {
   const report = renderReport(diff)
   if (diff.silent) {
     console.log('desktop watch: no composition movement (baseline matches the monorepo)')
-    writeGithubOutput('signal', '')
+    const complete = Object.keys(DESKTOP_FILES).every(path => typeof observed[path]?.sha256 === 'string')
+    writeGithubOutput('signal', complete ? 'unchanged' : 'unverified')
   } else {
     console.log(report)
     const reportDir = join(root, '.tmp')
