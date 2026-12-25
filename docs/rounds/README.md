@@ -53,6 +53,7 @@
 | R61 | 准备发布 npm `v0.2.9`（peer 追加 `^0.2.2-rc.1`） | [R61-v0.2.9-release.md](./R61-v0.2.9-release.md) |
 | R62 | 发布 npm `v0.2.10`（`BUG-30` / `INFRA-25`；peer 不变） | [R62-pub15-v0.2.10-release.md](./R62-pub15-v0.2.10-release.md) |
 | R63 | 准备发布 npm `v0.3.0`（`UPSTREAM-15`；远程组件仍 `0.2.9`） | [R63-v0.3.0-release.md](./R63-v0.3.0-release.md) |
+| R64 | 准备发布 npm `v0.3.1`（`REQ-I32` / `BUG-33` / `REQ-I20` / `UX-21`；远程组件仍 `0.2.9`） | [R64-v0.3.1-release.md](./R64-v0.3.1-release.md) |
 
 尚未做的工作以 [`backlog.md`](../backlog.md) 为准，不在本表开「尚未开工」栏。
 
