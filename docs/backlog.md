@@ -19,6 +19,7 @@
 | ID | 标题 | 状态 | 优先级 | 备注 |
 |---|---|---|---|---|
 | REQ-I31 | 实验性切机器工具 | doing | P2 | 2026-10-27 已合入（PR #86）。待 owner a/b 复测 + UAT 步骤 5–15。见 [笔记](./notes/REQ-I31-switch-machine.md) |
+| BUG-33 | 远程 SFTP 打开失败后无法自动重试 | doing | P2 | 失败打开不再缓存，下次自动重试。待合并。[PR #120](https://github.com/DobyChao/dsh-workspace-enhancement/pull/120) |
 
 ## 2. 已排期（todo，按优先级）
 

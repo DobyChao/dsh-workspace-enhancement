@@ -469,15 +469,33 @@ export class SshSession {
 
   /**
    * Return the shared SFTP channel, opened lazily once per connection. A
-   * closed connection invalidates it so the next call reopens.
+   * closed connection invalidates it so the next call reopens. A failed open
+   * is never cached: the next caller retries. Concurrent callers share one
+   * in-flight attempt. The caller's abort signal is not baked into that
+   * shared attempt (same rule as {@link getClient}).
    * @param signal - caller lifetime; absent for the service runtime.
    * @returns the live SFTP wrapper.
    */
   async getSftp(signal?: AbortSignal): Promise<SFTPWrapper> {
+    signal?.throwIfAborted()
     if (this.disposed) throw new Error(this.disposedMessage())
     if (this.sftp !== undefined) return this.sftp
-    this.sftpOpening ??= this.openSftp(signal)
+    if (this.sftpOpening === undefined) {
+      const attempt = this.openSftp()
+      this.sftpOpening = attempt
+      // A FAILED open is never cached: a bounced subsystem or a remote that
+      // came back must retry on the next call. The identity check keeps a
+      // late failure from clearing a newer attempt.
+      void attempt.catch(() => {
+        if (this.sftpOpening === attempt) this.sftpOpening = undefined
+      })
+    }
     const sftp = await this.sftpOpening
+    signal?.throwIfAborted()
+    if (this.disposed) {
+      this.endSftp(sftp)
+      throw new Error(this.disposedMessage())
+    }
     if (this.sftp === undefined) this.sftp = sftp
     return sftp
   }
@@ -520,16 +538,10 @@ export class SshSession {
     if (this.disposed) return
     this.disposed = true
     this.connected = false
-    if (this.sftp !== undefined) {
-      const sftp = this.sftp
-      this.sftp = undefined
-      this.sftpOpening = undefined
-      try {
-        sftp.end()
-      } catch (_alreadyEnded) {
-        // A closed SFTP channel is already quiescent.
-      }
-    }
+    const sftp = this.sftp
+    this.sftp = undefined
+    this.sftpOpening = undefined
+    if (sftp !== undefined) this.endSftp(sftp)
     const clients = this.clients
     this.clients = []
     // End the target first so its channel closes before the jump sockets it rode.
@@ -546,6 +558,14 @@ export class SshSession {
     return this.options.disposedMessage ?? 'SSH service is disposing'
   }
 
+  private endSftp(sftp: SFTPWrapper): void {
+    try {
+      sftp.end()
+    } catch (_alreadyEnded) {
+      // A closed SFTP channel is already quiescent.
+    }
+  }
+
   /** Whether the chain reached ready and has not been disposed or invalidated. */
   isConnected(): boolean {
     return this.connected && !this.disposed
@@ -559,14 +579,19 @@ export class SshSession {
     return rewrapped
   }
 
-  private async openSftp(signal?: AbortSignal): Promise<SFTPWrapper> {
-    const client = await this.getClient(signal)
+  private async openSftp(): Promise<SFTPWrapper> {
+    const client = await this.getClient()
+    if (this.disposed) throw new Error(this.disposedMessage())
     const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
       client.sftp((error, value) => {
         if (error !== undefined) reject(error)
         else resolve(value)
       })
     })
+    if (this.disposed) {
+      this.endSftp(sftp)
+      throw new Error(this.disposedMessage())
+    }
     const invalidate = (): void => {
       this.sftp = undefined
       this.sftpOpening = undefined
