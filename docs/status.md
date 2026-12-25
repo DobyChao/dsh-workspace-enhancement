@@ -1,7 +1,7 @@
 # 项目状态（生成文件，请勿手改）
 
 > 由 `npm run status` 从 git / package.json / test/ / docs/backlog.md 生成。
-> 生成时间：2026-12-25 02:04 UTC · 唯一待办真相源：`docs/backlog.md`
+> 生成时间：2026-12-25 02:05 UTC · 唯一待办真相源：`docs/backlog.md`
 
 ## 版本与提交
 
@@ -10,9 +10,9 @@
 | package.json 版本 | `0.3.0` |
 | npm 已发布版本 | `0.3.0` |
 | 最新 tag | `v0.3.0` |
-| 分支 / HEAD | `cursor/req-i32-multi-folder-69f8` / `8272644` |
-| HEAD 提交 | `fix(picker): key workspace defaults by membership, not live cwd` (2026-12-24) |
-| 与远端 | 9 ahead / 3 behind origin/master |
+| 分支 / HEAD | `cursor/req-i32-multi-folder-69f8` / `38a2c91` |
+| HEAD 提交 | `merge master into REQ-I32 branch` (2026-12-25) |
+| 与远端 | 10 ahead / 0 behind origin/master |
 
 ## 质量
 
