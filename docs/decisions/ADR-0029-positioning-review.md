@@ -1,7 +1,7 @@
 # ADR-0029: 项目定位复评——官方 SSH 家族进 rc 后的 A/B/C 细化对比
 
-- 状态: proposed（**事实已核实**；§3 推荐待所有者拍板，拍板即关 `UPSTREAM-6`。
-  §4.3 的副根规则、无标记不围栏的收窄、术语改名已由所有者确认）
+- 状态: accepted（2026-12-23 所有者拍板 **A′**：差异化并存 + 契约对齐；关 `UPSTREAM-6`。
+  §4.3 的副根规则、无标记不围栏的收窄、术语改名此前已确认。2026-12-22 事实复核见 §7）
 - 日期: 2026-10-08
 - 范围: 官方 SSH 四包进 `next` 通道后，我方路线的成本 / 收益对比；拍板对命名、
   远程围栏、待办排序的连带后果
@@ -150,3 +150,42 @@ npm pack @deepseek-ai/dsh-sandbox-ssh@0.2.0-rc.2 --cache $c --pack-destination .
 ```
 
 解包产物属本地素材（`.tmp/`，不入库）；引用行号须带包与版本。
+
+## 7. 事实复核（2026-12-22，dsh `0.3.0-rc.4`）
+
+所有者 2026-12-23 确认选项 **A′**。下面只记 2026-12-22 对 npm `0.3.0-rc.4` 的复核，不改写 §1 的 10-08 快照。引用均带包 + 版本。解包在本地 `.tmp/`，不入库。
+
+上游现在有**两条**远程线。
+
+### 7.1 旧四包线
+
+| 事实 | 证据 |
+|---|---|
+| `@deepseek-ai/dsh-ssh` / `dsh-fs-ssh` / `dsh-subprocess-ssh` / `dsh-sandbox-ssh` 的 `next` = `0.3.0-rc.4`；`latest` 仍停 `0.1.6-alpha.1` | `npm view … dist-tags` |
+| 宿主仍硬拒非 POSIX：`dsh-ssh@0.3.0-rc.4` `lib/index.js` 仍 `process.platform !== "linux" && process.platform !== "darwin"` 即抛 `SSH runtime requires a POSIX client` | 解包 |
+| README Known Limitations 仍写：No Windows endpoint / automatic provisioning / reconnect or replay；Web workspace UI paths still assume host filesystem access | `dsh-ssh@0.3.0-rc.4` README |
+| `dsh@0.3.0-rc.4`、`dsh-web-app@0.3.0-rc.4`、`dsh-base@0.3.0-rc.4` 的 `dependencies` **不含**这四包；`PROFILE_TEMPLATES.web` 仍是 `dsh-base` + `dsh-web-app` ⇒ 未接 Web、不进默认组合 | `npm view … dependencies`；`dsh-official-bundles@0.3.0-rc.4` |
+
+### 7.2 新实验线（exec-host）
+
+| 事实 | 证据 |
+|---|---|
+| `@deepseek-ai/dsh-exec-host` / `dsh-exec-host-ssh` / `dsh-exec-host-ssh-config` / `dsh-tool-exec-host` / `dsh-client-ui-exec-host` 均为 `0.3.0-rc.4`（`next`） | `npm view … dist-tags` |
+| `dsh@0.3.0-rc.4` `dependencies` **含** `dsh-client-ui-exec-host@0.3.0-rc.4`。`dsh-web-app@0.3.0-rc.4` `dependencies` **不含**该包。它列在 `OPTIONAL_BUNDLES`，`PROFILE_TEMPLATES.web` 不装它；README 写 Shipped profiles leave the bundle disabled | `dsh` / `dsh-web-app` `package.json`；`dsh-official-bundles@0.3.0-rc.4` `OPTIONAL_BUNDLES`；`dsh-client-ui-exec-host@0.3.0-rc.4` README |
+| 传输走本机 OpenSSH，Windows 宿主可用。README：Linux / macOS 远端用 POSIX shell，原生 Windows 远端用 Windows PowerShell。源码保留 win32 宿主路径语法，**没有**旧线那句 POSIX client 硬拒 | `dsh-exec-host-ssh@0.3.0-rc.4` README + `src/index.ts` |
+| 远端可不预装 Node：默认供给 Node `24.22.3`（兼容 `^24.22.3 \|\| >=26.13.1`）+ daemon + 钉死的 ripgrep | `dsh-exec-host-ssh@0.3.0-rc.4` README `bootstrap.node.version` / ripgrep 节；`dsh-exec-host@0.3.0-rc.4` README |
+| Web：启用该 bundle 后，New Session 行可选执行主机与目录。默认 `switch`；`tool-exec-host` 另有 `parameter` / `prefix` 两种路由 | `dsh-client-ui-exec-host` / `dsh-tool-exec-host` README |
+
+相对我方仍缺：多机注册表 UI；同一会话里本机 + 多台远程的副工作区混用；侧栏工作区路径路由；零 Node 的 Go 远程组件。官方限制还写明：一会话一台执行主机；窗口其余部分（文件树、终端、diff）仍显示本机项目。
+
+§5 触发条件按本轮事实：旧线 ① 仍未命中；新线已能在 Windows 宿主上经 OpenSSH 工作，且 Web 有可选 New Session 选主机，但仍是默认关闭的实验 bundle，**不重开 B**。A′ 继续成立。
+
+```powershell
+$c = '.tmp\npm-cache'
+npm view @deepseek-ai/dsh-ssh dist-tags --json --cache $c
+npm view @deepseek-ai/dsh-exec-host dist-tags --json --cache $c
+npm view @deepseek-ai/dsh@0.3.0-rc.4 dependencies --json --cache $c
+npm view @deepseek-ai/dsh-web-app@0.3.0-rc.4 dependencies --json --cache $c
+npm pack @deepseek-ai/dsh-ssh@0.3.0-rc.4 --cache $c --pack-destination .tmp\upstream6-0.3.0-rc.4
+npm pack @deepseek-ai/dsh-exec-host-ssh@0.3.0-rc.4 --cache $c --pack-destination .tmp\upstream6-0.3.0-rc.4
+```
