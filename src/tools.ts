@@ -46,6 +46,7 @@ import { coreStatusViaExec, deployCore } from './core-deploy.ts'
 import { CORE_ARTIFACT_VERSION, coreVersionAccepted, isKnownCoreBinary } from './core-protocol.ts'
 import { sessionProjectionsOf, workingDirectoryOf } from './remote-policy.ts'
 import { registerWorkingDirectoryContext } from './working-directory-context.ts'
+import { sessionWorkspaceContextOrder, swRemoteSectionOrder } from './prompt-orders.ts'
 import { useMachineToolOf } from './use-machine-tool.ts'
 
 /** Pure text output contract shared by every sw_* tool. */
@@ -112,7 +113,7 @@ export function remotePromptFact(
 }
 
 /**
- * Render the one emphasis paragraph of the remote-workplace prompt (order 90).
+ * Render the one emphasis paragraph of the remote-workplace prompt.
  * ENGLISH ONLY — model-facing copy never follows the UI language (ADR-0014).
  */
 export function renderRemotePrompt(fact: RemotePromptFact): string {
@@ -783,10 +784,11 @@ export function registerWorkspaceTools(
    *
    * REQ-I11（ADR-0021 §2.8）**两段分工**：
    * - **稳定框架**（远程强调 + `remoteStatus` + `remoteNoSandbox` + `remoteGateActive`）留在这条
-   *   `section('sw-remote', order 90)`；
+   *   `section('sw-remote')`，order 取 `TOOL_BASH - 10`（缺 getter 时 990）；
    * - **易变状态**（当前有效目录的远端路径与占位路径 + 本会话已连接机器清单
    *   + 注册表里当前机器以外的机器及文件路由说明 + 副根清单 + 每台机器的远程组件是否生效）走
-   *   `systemPrompt.context({ name: 'dsw-session-workspace', order 90 })`——
+   *   `systemPrompt.context({ name: 'dsw-session-workspace' })`，order 取
+   *   `WORKING_DIRECTORY + 1`（缺 getter 或 0.1.7 无该名时 101）——
    *   `context()` 的契约是「每次 assembly 求值、以耐久 user-role 快照进入对话」，
    *   这正是「会话中途插入一条状态注记」的正典机制（宿主自己的运行时上下文也走
    *   它，`suppressRuntimeContext()` 是官方静音口）。放进 section 只会让状态变化
@@ -805,7 +807,7 @@ export function registerWorkspaceTools(
   const projections = () => sessionProjectionsOf(ctx)
   const sectionDisposer = ctx.systemPrompt.section({
     name: 'sw-remote',
-    order: 90,
+    order: swRemoteSectionOrder(ctx.systemPrompt),
     text: (context) => {
       const { cwd } = sessionWorkspaceContextOf(context, sides, projections)
       const route = cwd !== undefined ? remoteRouteFromCwd(cwd) : null
@@ -818,7 +820,7 @@ export function registerWorkspaceTools(
   registerWorkingDirectoryContext(ctx)
   const contextDisposer = ctx.systemPrompt.context({
     name: 'dsw-session-workspace',
-    order: 90,
+    order: sessionWorkspaceContextOrder(ctx.systemPrompt),
     text: (context) => {
       const facts = sessionWorkspaceContextOf(context, sides, projections)
       const { cwd, sides: attached } = facts

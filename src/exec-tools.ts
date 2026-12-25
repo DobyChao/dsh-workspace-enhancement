@@ -61,6 +61,7 @@ import { isRemoteCommandDenial } from './remote-confine.ts'
 import { effectiveCwdOf, isConfinedSandboxMode, isSandboxMode, resolveRemoteSessionMode, sessionProjectionsOf } from './remote-policy.ts'
 import { bashDescription, bashParams, swExecDescription, swExecParams } from './tool-schema.ts'
 import { modelPrompt } from './model-prompts.ts'
+import { swExecSectionOrder, win32BashSectionOrder } from './prompt-orders.ts'
 import { hasRemoteSessionContext, hasRemoteWorkspaceContext, sessionIdOf } from './session-remote-context.ts'
 import type { SessionConnectionsFace } from './session-remote-context.ts'
 import type { SessionSideWorkspaceStore } from './session-workspaces.ts'
@@ -1507,7 +1508,7 @@ export function registerSwExec(
   ctx.effect(() => disposer, 'sw-exec tool')
   const sectionDisposer = ctx.systemPrompt.section({
     name: 'tool:sw-exec',
-    order: 105,
+    order: swExecSectionOrder(ctx.systemPrompt),
     // REQ-I6 ② + REQ-I11 (ADR-0021 §2.8): model-facing, ENGLISH ONLY
     // (ADR-0014), injected when the session is in the remote workspace world —
     // a remote cwd route, a side workspace, or at least one connected machine.
@@ -1719,7 +1720,7 @@ export function registerWin32Bash(
   }
   const sectionDisposer = ctx.systemPrompt.section({
     name: 'tool:bash',
-    order: 105,
+    order: win32BashSectionOrder(ctx.systemPrompt),
     // REQ-I6 + REQ-I16: English only (ADR-0014). Empty on a local Windows
     // session; the tool itself is also absent there (scoped register).
     text: (context) => (hasRemoteWorkspaceContext(context, options.sides, () => sessionProjectionsOf(ctx)) ? modelPrompt('sectionBash') : ''),

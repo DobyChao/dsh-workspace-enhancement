@@ -504,6 +504,8 @@ test('renderSessionWorkspaceContext: current directory pairs the remote path wit
   assert.ok(text.includes('`/home/uuz/eee`'), text)
   assert.ok(text.includes(sshRoutePlaceholder('c1', '/home/uuz/eee')), text)
   assert.ok(text.includes('Current directory'), text)
+  assert.ok(text.includes('follows a machine switch'), text)
+  assert.ok(text.includes('routing alias only'), text)
   assert.ok(text.includes('grep, glob, and file tools'), text)
   assert.ok(!/[\p{Script=Han}]/u.test(text), 'model-facing text must be English only')
 })

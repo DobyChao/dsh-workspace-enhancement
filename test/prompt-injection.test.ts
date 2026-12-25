@@ -35,7 +35,9 @@ interface CapturedSection {
 }
 
 /** A tool context that captures sections (tools/effects are stubs). */
-function fakeToolContext(): {
+function fakeToolContext(orders?: {
+  getSectionOrder?: (name: string) => number
+}): {
   ctx: Context
   sections: CapturedSection[]
 } {
@@ -43,7 +45,10 @@ function fakeToolContext(): {
   const ctx = {
     get: () => undefined,
     tools: { register: () => () => {} },
-    systemPrompt: { section: (section: CapturedSection) => { sections.push(section); return () => {} } },
+    systemPrompt: {
+      section: (section: CapturedSection) => { sections.push(section); return () => {} },
+      ...(orders ?? {}),
+    },
     effect: () => {},
   }
   return { ctx: ctx as unknown as Context, sections }
@@ -166,6 +171,32 @@ test('tool:bash section: POSIX hosts stay a no-op (no section at all)', () => {
   const fake = fakeToolContext()
   registerWin32Bash(fake.ctx, fakeRegistry(), { platform: 'linux' })
   assert.deepEqual(fake.sections, [])
+})
+
+test('REQ-I20: tool sections use official getters when present, fallbacks when absent', () => {
+  const absent = fakeToolContext()
+  registerSwExec(absent.ctx, fakeRegistry())
+  registerWin32Bash(absent.ctx, fakeRegistry(), { platform: 'win32' })
+  assert.equal(absent.sections.find(entry => entry.name === 'tool:sw-exec')?.order, 1020)
+  assert.equal(absent.sections.find(entry => entry.name === 'tool:bash')?.order, 1000)
+
+  const present = fakeToolContext({
+    getSectionOrder: (name: string) => {
+      if (name === 'TOOL_BASH') return 1000
+      if (name === 'TOOL_PWSH') return 1010
+      throw new Error(`unexpected section ${name}`)
+    },
+  })
+  registerSwExec(present.ctx, fakeRegistry())
+  registerWin32Bash(present.ctx, fakeRegistry(), { platform: 'win32' })
+  assert.equal(present.sections.find(entry => entry.name === 'tool:sw-exec')?.order, 1020)
+  assert.equal(present.sections.find(entry => entry.name === 'tool:bash')?.order, 1000)
+
+  const posix = fakeToolContext({
+    getSectionOrder: (name: string) => (name === 'TOOL_BASH' ? 1000 : 1010),
+  })
+  registerWin32Bash(posix.ctx, fakeRegistry(), { platform: 'linux' })
+  assert.deepEqual(posix.sections, [], 'POSIX must not register tool:bash even when TOOL_BASH is known')
 })
 
 /* --------------------------------------------- 4) sw-remote 三段协同（英文） */
