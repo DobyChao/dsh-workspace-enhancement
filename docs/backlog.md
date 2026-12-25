@@ -19,17 +19,13 @@
 | ID | 标题 | 状态 | 优先级 | 备注 |
 |---|---|---|---|---|
 | REQ-I31 | 实验性切机器工具 | doing | P2 | 2026-10-27 已合入（PR #86）。待 owner a/b 复测 + UAT 步骤 5–15。见 [笔记](./notes/REQ-I31-switch-machine.md) |
-| BUG-31 | 装好 bubblewrap 后同会话围栏仍失败 | doing | P1 | 可恢复围栏失败（缺 bubblewrap）下一次 require 重开一次；仍失败则 15s 内不再开 serve。版本与缺组件仍等到 close。单测已覆盖。待合并。 |
-| BUG-32 | 目录选择器滚轮透传到下层 | doing | P1 | 选择器画在侧栏 viewport 里且不在其 section scroller 中。宿主对冒泡 wheel 调用 preventDefault，列表不滚、下层页面在滚。遮罩上 stopPropagation（不 preventDefault），滚动容器加 overscroll-behavior: contain。待合并。验收 [滚轮](./uat/BUG-32-picker-wheel.md) |
-| UX-20 | 模型提示未说明注册表级文件路由 | doing | P2 | 审查后清单排除已连接机器，不引导为读文件调用 sw_connect（整组替换）。首次访问的副作用写进提示。待合并。[PR #106](https://github.com/DobyChao/dsh-workspace-enhancement/pull/106) |
 
 ## 2. 已排期（todo，按优先级）
 
 | ID | 标题 | 状态 | 优先级 | 提出 | 备注 |
 |---|---|---|---|---|---|
-| REQ-I32 | 新建工作区二级菜单：免进入建多文件夹工作区 | todo | P2 | 2026-10-27 | 2026-10-27 用户提。现状建工作区须先进入再逐个挂副目录。目标：「新建工作区」入口加二级菜单，创建时一次选定多个源文件夹（本机+已连机器；形态参考宿主「创建项目」弹窗的源文件夹多选区）。挂点（宿主按钮可否挂槽/替换）与验收待开工调查；归工作区生命周期线（ADR-0019） |
 | REQ-I33 | 斜杠指令新增工作区 | todo | P2 | 2026-11-13 | 2026-11-13 用户提，同日从 0.2.10 撤回：指令形态未定。目标仍是用斜杠指令新增工作区。 |
-| REQ-I20 | 系统提示段对齐官方 order | todo | P3 | 2026-09-22 | 2026-09-22。远程段紧跟 persona：`sw-remote`=90、工具段=105，夹在身份 0 与 `PLAN_POLICY` 500 之间。官方工具段从 1000 起，段名也是 `tool:bash`。先定落点。见 [prompt-section-order](./notes/prompt-section-order.md) |
+| REQ-A7 | 包改名为远程工作区类名称 | todo | P2 | 2026-10-08 | 候选 `dsh-remote-workspace`，旧包 `npm deprecate` 指向新包；`sw_` / `dsw` 不动。UPSTREAM-6 已拍 A′。见 [ADR-0029](./decisions/ADR-0029-positioning-review.md) §4.1 |
 | REQ-A4 | 端口转发（local/reverse + autoStart） | todo | P3 | 2026-09-08 | 移植 dsh-remote forwards。延后见 `ADR-0005`。2026-09-22 从 P2 降到 P3 |
 | REQ-A5 | 旧 dsh-ssh-routes 占位树退役 | todo | P3 | 2026-09-08 | 仓库侧旧树已删（10-12 核实）；剩 `transport.ts:78` 运行时仍读 $DSH_HOME 下 pre-rename 同名树——定退役时点（改读 dsw-routes + 迁移或告警）+ home 归档盘点 |
 | AUDIT-4 | 远程状态：判定与渲染合成一份被测函数 | todo | P3 | 2026-09-11 | `remoteCellOf` + 测试改指它（`ADR-0017` §7.6）。不要并进 `AUDIT-5` |
@@ -42,8 +38,6 @@
 
 | ID | 标题 | 状态 | 优先级 | 备注 |
 |---|---|---|---|---|
-| UPSTREAM-6 | 官方 SSH 运行时定位拍板 | blocked | P1 | 10-08 复核：四包 `next`=`0.2.0-rc.2` 已进 rc，仍拒 win32 宿主、未接 Web、不进默认组合。细化对比（含 A′/B′）见 [ADR-0029](./decisions/ADR-0029-positioning-review.md)，推荐 A′。**待所有者**拍板；拍定即解挡 `REQ-A7` |
-| REQ-A7 | 包改名为远程工作区类名称 | blocked | P2 | 候选 `dsh-remote-workspace`，旧包 `npm deprecate` 指向新包；`sw_` / `dsw` 不动。**挡于** `UPSTREAM-6`（A/A′/C 才改，B 另议）。见 [ADR-0029](./decisions/ADR-0029-positioning-review.md) §4.1 |
 | INFRA-8 | AgentTeams 标准 profile 注册 | blocked | P2 | 配置在 `docs/agents.md`。**需所有者**写入宿主组合（代理不碰产品 profile）。子项 §6 |
 
 ## 4. 已完成（done / shipped，ID 留作追溯）
@@ -52,6 +46,13 @@
 
 | ID | 标题 | 状态 | 优先级 | 完成 | 备注 |
 |---|---|---|---|---|---|
+| REQ-I32 | 新建工作区二级菜单：免进入建多文件夹工作区 | done | P2 | 2026-12-25 | PR [#119](https://github.com/DobyChao/dsh-workspace-enhancement/pull/119)。Windows 与远程已用假模型验收通过。尾巴：真实模型调用未测。 |
+| UX-21 | 旧版远程组件工具调用每轮最多提示一次升级 | done | P2 | 2026-12-25 | PR [#118](https://github.com/DobyChao/dsh-workspace-enhancement/pull/118) 已合入 master。只有单测和代码审查，没有记录过实机验收。 |
+| REQ-I20 | 系统提示段对齐官方 order | done | P3 | 2026-12-25 | PR [#117](https://github.com/DobyChao/dsh-workspace-enhancement/pull/117) 已合入 master。尾巴：Windows 实机和真实模型调用未测。 |
+| UPSTREAM-6 | 官方 SSH 运行时定位拍板 | done | P1 | 2026-12-22 | 2026-12-23 所有者拍板 A′。事实见 [ADR-0029](./decisions/ADR-0029-positioning-review.md) §7。解挡 REQ-A7。 |
+| UX-20 | 模型提示未说明注册表级文件路由 | done | P2 | 2026-12-22 | PR [#106](https://github.com/DobyChao/dsh-workspace-enhancement/pull/106) 于 2026-11-30 合入。运行时上下文列出尚未连接的注册表机器，并写明 ssh:// 文件路由。 |
+| BUG-32 | 目录选择器滚轮透传到下层 | done | P1 | 2026-12-22 | PR [#107](https://github.com/DobyChao/dsh-workspace-enhancement/pull/107) 于 2026-11-30 合入。尾巴：UAT [滚轮](./uat/BUG-32-picker-wheel.md) 实机未记。 |
+| BUG-31 | 装好 bubblewrap 后同会话围栏仍失败 | done | P1 | 2026-12-22 | PR [#101](https://github.com/DobyChao/dsh-workspace-enhancement/pull/101) 于 2026-11-20 合入。可恢复围栏失败下一次 require 重开一次 serve。尾巴：lab 实机未记。 |
 | UPSTREAM-15 | 宿主 0.3.0-rc.1 文件接缝 | done | P1 | 2026-12-14 | PR [#113](https://github.com/DobyChao/dsh-workspace-enhancement/pull/113) 已合入 master，纳入 0.3.0。远程组件仍 0.2.9。 |
 | INFRA-27 | README 能力声明对照源码收口 | done | P3 | 2026-11-27 | 收口过写项：无组件时围栏档写与命令拒绝；rg 为部署时拉取；Landlock 为较弱后备。PR [#105](https://github.com/DobyChao/dsh-workspace-enhancement/pull/105) |
 | INFRA-26 | README 对齐现状并精简 | done | P3 | 2026-11-26 | EN/ZH 重写：补远程沙箱与远程组件（沙箱 / 文件读写 / 命令执行 / 文件搜索），改正审批门、0.1.5 哨兵、钥匙串密码、首次安装放行清单四处过期说法，兼容表不再写死版本。PR [#104](https://github.com/DobyChao/dsh-workspace-enhancement/pull/104) |

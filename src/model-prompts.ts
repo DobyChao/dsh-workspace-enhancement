@@ -25,7 +25,7 @@
 
 /** The English prompt copy this plugin injects into a model's system prompt. */
 export const MODEL_PROMPTS = {
-  /** R4 remote emphasis paragraph (`sw-remote` section, order 90). */
+  /** R4 remote emphasis paragraph (`sw-remote` section, just before official tool sections). */
   remoteEmphasis:
     '⚠ Your current workspace is a **remote SSH workspace**: `{endpoint}:{displayPath}` (routed through the local placeholder path `{placeholderRoot}\\{connectionId}\\…`; the placeholder path you see is only a routing alias — **all commands and file operations truly happen on the remote server**, and the working directory is a POSIX absolute path). Search this workspace with the grep and glob tools; they run on the remote server. Do not use bash find, grep, or rg for that.',
   /**
@@ -81,7 +81,7 @@ export const MODEL_PROMPTS = {
    * the concrete placeholder that names it. Recomputed every assembly.
    */
   currentWorkspacePaths:
-    '**Current directory** (this line follows a machine switch): remote `{remotePath}`, shown locally as the placeholder `{placeholder}`. Bash, grep, glob, and file tools on this machine take the remote path. Omit a search path to use this directory. The placeholder is only a local routing alias.',
+    '**Current directory** (follows a machine switch): remote `{remotePath}`; local placeholder `{placeholder}` (routing alias only). Bash, grep, glob, and file tools on this machine take the remote path. Omit a search path to use this directory.',
   /** UX-19: same wording as the official local cwd contribution. */
   workingDirectoryLocal: 'Current working directory: {directory}.',
   /** UX-19: replace the ambiguous cwd label in the remote agent scope. */
@@ -97,14 +97,14 @@ export const MODEL_PROMPTS = {
   envCoreMissing:
     'Remote environment:\n  core: not installed ({detail})\n  Reads still use SFTP. Writes and bash refuse until you deploy the fenced core from Settings (core.deploy), or switch the session to danger-full-access.',
   /**
-   * `tool:sw-exec` section (order 105) — injected only in a remote-context
+   * `tool:sw-exec` section (just after official `TOOL_PWSH`) — injected only in a remote-context
    * session. REQ-I11 adds the session gate: `sw_exec` names a machine that is
    * CONNECTED to this session (or the session's main-workspace machine), so the
    * copy states the precondition instead of leaving the model to discover it.
    */
   sectionSwExec:
     'sw_exec executes a command on the specified server. The server must be connected to this session: use an id from the connected-machine list, or call sw_connect first. If this session\'s main workspace is already that server, run commands with bash and search with the grep and glob tools, not sw_exec. On Windows, local paths use pwsh, not sw_exec. On Linux, server "local" runs on this host only while the main workspace is remote. workdir defaults to that server\'s primary workspace. Check the [exit code: N] marker of each result; investigate non-zero exits before continuing.',
-  /** `tool:bash` section (order 105, win32 hosts) — empty unless this session has a remote workspace. */
+  /** `tool:bash` section (official `TOOL_BASH` slot, win32 hosts) — empty unless this session has a remote workspace. */
   sectionBash:
     'The bash tool runs `bash -c` on this session\'s remote Linux workspace. It does not run on the local machine or on a different server: use pwsh for local Windows commands and sw_exec for another server. Search this workspace with the grep and glob tools; they run on this remote server. Pass the remote POSIX path, or omit the path to use the current directory. Do not use bash find, grep, or rg for that. Check the [exit code: N] marker of each result.',
   /**
@@ -154,6 +154,15 @@ export const MODEL_PROMPTS = {
   remoteComponentMismatch: '- `{id}`: not in effect ({found}; this plugin ships {expected}).',
   /** Probe failed, or the machine is not in the registry. */
   remoteComponentError: '- `{id}`: not in effect ({detail}).',
+  /**
+   * UX-21: attached once per turn to a remote tool result when the machine
+   * still runs an accepted core older than the bundled artifact.
+   */
+  coreUpgradeReminder:
+    'Remote machine `{id}` is running dsh-core {found}; this plugin ships {expected}. The installed core is still compatible. Upgrade it with sw_connect, or from Settings (core.deploy).',
+  /** UX-21: same reminder when one call routed to several outdated machines. */
+  coreUpgradeReminderMany:
+    'These remote machines are running an older compatible dsh-core: {machines}. This plugin ships {expected}. Upgrade them with sw_connect, or from Settings (core.deploy).',
   /**
    * Kept for older tests/callers; the session-sandbox sentence above now
    * covers the fence. Empty so a leftover inject is a no-op.

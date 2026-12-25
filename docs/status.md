@@ -1,25 +1,25 @@
 # 项目状态（生成文件，请勿手改）
 
 > 由 `npm run status` 从 git / package.json / test/ / docs/backlog.md 生成。
-> 生成时间：2026-12-14 06:38 UTC · 唯一待办真相源：`docs/backlog.md`
+> 生成时间：2026-12-25 02:04 UTC · 唯一待办真相源：`docs/backlog.md`
 
 ## 版本与提交
 
 | 项 | 值 |
 |---|---|
 | package.json 版本 | `0.3.0` |
-| npm 已发布版本 | `0.2.11` |
-| 最新 tag | `v0.2.11` |
-| 分支 / HEAD | `cursor/release-0.3.0-9461` / `d617ffe` |
-| HEAD 提交 | `chore(release): prepare 0.3.0` (2026-12-14) |
-| 与远端 | 1 ahead / 0 behind origin/master |
+| npm 已发布版本 | `0.3.0` |
+| 最新 tag | `v0.3.0` |
+| 分支 / HEAD | `cursor/req-i32-multi-folder-69f8` / `8272644` |
+| HEAD 提交 | `fix(picker): key workspace defaults by membership, not live cwd` (2026-12-24) |
+| 与远端 | 9 ahead / 3 behind origin/master |
 
 ## 质量
 
 | 项 | 值 |
 |---|---|
-| 单测文件 | 96 |
-| 单测用例（静态计数） | 865 |
+| 单测文件 | 101 |
+| 单测用例（静态计数） | 932 |
 | E2E 场景文件 | 8 |
 | ADR | 32 |
 | 轮次报告 | 62 |
@@ -28,17 +28,15 @@
 
 | 状态 | 数量 |
 |---|---|
-| `todo` | 9 |
-| `doing` | 4 |
-| `blocked` | 5 |
-| `done` | 122 |
+| `todo` | 8 |
+| `doing` | 1 |
+| `blocked` | 3 |
+| `done` | 129 |
 | `shipped` | 17 |
 | `dropped` | 17 |
 
 ## 被挡住 / 待拍板
 
-- UPSTREAM-6 — 官方 SSH 运行时定位拍板
-- REQ-A7 — 包改名为远程工作区类名称
 - INFRA-8 — AgentTeams 标准 profile 注册
 - INFRA-8a — `dsw-round` profile
 - INFRA-8b — `dsw-spike` profile

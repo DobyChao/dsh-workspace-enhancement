@@ -465,7 +465,7 @@ test('registerSwExec: the session remote machine is bash, not sw_exec', async ()
   registerSwExec(fake.ctx, fakeRegistry({ c1: fakeConnection() }))
   assert.deepEqual(fake.registered.map(tool => tool.name), ['sw_exec'])
   assert.deepEqual(fake.sections.map(section => section.name), ['tool:sw-exec'])
-  assert.equal(fake.sections[0]?.order, 105)
+  assert.equal(fake.sections[0]?.order, 1020)
   await assert.rejects(
     () => fake.registered[0]?.execute?.({ command: 'make', description: 'Build' }, execFace('ssh://c1/srv')),
     /uses the bash tool/,
@@ -903,7 +903,7 @@ test('registerWin32Bash: POSIX host is a no-op; win32 injects bash on remote age
   registerWin32Bash(win.ctx, fakeRegistry({}), { platform: 'win32' })
   assert.deepEqual(win.registered, [], 'REQ-I16: local/global ctx does not own bash')
   assert.deepEqual(win.sections.map(section => section.name), ['tool:bash'])
-  assert.equal(win.sections[0]?.order, 105)
+  assert.equal(win.sections[0]?.order, 1000)
   win.emit('agent/created', { agent: { ctx: win.ctx, session: { header: { cwd: 'C:\\Users\\me\\proj' } } } })
   assert.deepEqual(win.registered, [], 'local Windows cwd does not inject bash')
   win.emit('agent/created', { agent: { ctx: win.ctx, session: { header: { cwd: remotePlaceholder('c1') } } } })
