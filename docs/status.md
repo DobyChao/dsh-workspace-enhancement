@@ -1,37 +1,37 @@
 # 项目状态（生成文件，请勿手改）
 
 > 由 `npm run status` 从 git / package.json / test/ / docs/backlog.md 生成。
-> 生成时间：2026-12-25 02:10 UTC · 唯一待办真相源：`docs/backlog.md`
+> 生成时间：2026-12-25 05:06 UTC · 唯一待办真相源：`docs/backlog.md`
 
 ## 版本与提交
 
 | 项 | 值 |
 |---|---|
-| package.json 版本 | `0.3.0` |
+| package.json 版本 | `0.3.1` |
 | npm 已发布版本 | `0.3.0` |
 | 最新 tag | `v0.3.0` |
-| 分支 / HEAD | `cursor/fix-bug-33-sftp-retry-4982` / `40b3a77` |
-| HEAD 提交 | `docs(status): refresh generated snapshot after rebasing onto #118` (2026-12-25) |
-| 与远端 | 6 ahead / 0 behind origin/master |
+| 分支 / HEAD | `cursor/release-0.3.1-a25b` / `b970d95` |
+| HEAD 提交 | `Merge pull request #121 from DobyChao/dot/ci-consolidate-upstream-alerts` (2026-12-25) |
+| 与远端 | in sync with origin/master |
 
 ## 质量
 
 | 项 | 值 |
 |---|---|
-| 单测文件 | 102 |
-| 单测用例（静态计数） | 938 |
+| 单测文件 | 103 |
+| 单测用例（静态计数） | 945 |
 | E2E 场景文件 | 8 |
 | ADR | 32 |
-| 轮次报告 | 62 |
+| 轮次报告 | 63 |
 
 ## 待办分布（docs/backlog.md）
 
 | 状态 | 数量 |
 |---|---|
 | `todo` | 8 |
-| `doing` | 2 |
+| `doing` | 1 |
 | `blocked` | 3 |
-| `done` | 129 |
+| `done` | 130 |
 | `shipped` | 17 |
 | `dropped` | 17 |
 

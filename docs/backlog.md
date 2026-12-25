@@ -19,7 +19,6 @@
 | ID | 标题 | 状态 | 优先级 | 备注 |
 |---|---|---|---|---|
 | REQ-I31 | 实验性切机器工具 | doing | P2 | 2026-10-27 已合入（PR #86）。待 owner a/b 复测 + UAT 步骤 5–15。见 [笔记](./notes/REQ-I31-switch-machine.md) |
-| BUG-33 | 远程 SFTP 打开失败后无法自动重试 | doing | P2 | 失败打开不再缓存，下次自动重试。待合并。[PR #120](https://github.com/DobyChao/dsh-workspace-enhancement/pull/120) |
 
 ## 2. 已排期（todo，按优先级）
 
@@ -47,6 +46,7 @@
 
 | ID | 标题 | 状态 | 优先级 | 完成 | 备注 |
 |---|---|---|---|---|---|
+| BUG-33 | 远程 SFTP 打开失败后无法自动重试 | done | P2 | 2026-12-25 | PR [#120](https://github.com/DobyChao/dsh-workspace-enhancement/pull/120) 已合入 master（`f0ba92e`）。失败的 SFTP 打开不再缓存，下次自动重试。 |
 | REQ-I32 | 新建工作区二级菜单：免进入建多文件夹工作区 | done | P2 | 2026-12-25 | PR [#119](https://github.com/DobyChao/dsh-workspace-enhancement/pull/119)。Windows 与远程已用假模型验收通过。尾巴：真实模型调用未测。 |
 | UX-21 | 旧版远程组件工具调用每轮最多提示一次升级 | done | P2 | 2026-12-25 | PR [#118](https://github.com/DobyChao/dsh-workspace-enhancement/pull/118) 已合入 master。只有单测和代码审查，没有记录过实机验收。 |
 | REQ-I20 | 系统提示段对齐官方 order | done | P3 | 2026-12-25 | PR [#117](https://github.com/DobyChao/dsh-workspace-enhancement/pull/117) 已合入 master。尾巴：Windows 实机和真实模型调用未测。 |
