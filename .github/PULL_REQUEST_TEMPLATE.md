@@ -15,8 +15,7 @@
 
 - [ ] `npm run check` 通过（本地或 CI）
 - [ ] 沙箱内用 `npm run test:agent` 跑过（若涉及单测）
-- [ ] 涉及 UI：`npm run e2e` 关键场景通过（lab 50599，绝不碰 3080）
-- [ ] 涉及组合/挂载：`--dump-config` 断言过
+- [ ] 涉及组合/挂载：`node scripts/boot-smoke.mjs` 通过
 - [ ] 涉及上游依赖：`docs/compatibility.md` 已更新
 
 ## 风险与边界

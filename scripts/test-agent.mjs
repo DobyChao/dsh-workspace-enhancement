@@ -44,8 +44,8 @@ const runnable = []
 const skipped = []
 for (const name of all) {
   const source = readFileSync(join(TEST_DIR, name), 'utf-8')
-  // A direct `.tsx` import is the only thing native type-stripping cannot do.
-  if (/\bfrom\s+['"][^'"]+\.tsx['"]/.test(source)) skipped.push(name)
+  // A `.tsx` import (static or dynamic) is the only thing native type-stripping cannot do.
+  if (/(?:\bfrom\s+|import\s*\(\s*)['"][^'"]+\.tsx['"]/.test(source)) skipped.push(name)
   else runnable.push(join('test', name))
 }
 

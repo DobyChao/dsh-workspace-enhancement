@@ -21,10 +21,10 @@ test('every upstream matrix channel belongs to exactly one tracker', () => {
   assert.match(source, /needs: drift/)
   assert.match(source, /actions: read/)
 })
-test('four legacy failures are aggregated independently from next and alpha', () => {
+test('pinned legacy failures are aggregated independently from next and alpha', () => {
   const result = classifyDrift(channels.map((c: string) => job(c, c.startsWith('pinned') ? 'failure' : 'success', c.startsWith('pinned') ? 'failure' : 'success')))
   assert.deepEqual(result.map(x => x.state), ['passed', 'passed', 'failed'])
-  assert.equal(result[2]!.lanes.length, 4)
+  assert.equal(result[2]!.lanes.length, 1)
   assert.match(renderDriftReport(result[2]!, 'https://example.test/run/1'), /pinned-0\.2\.2-rc\.1/)
 })
 test('partial or skipped boot cannot close a legacy tracker; a single failure still alerts', () => {

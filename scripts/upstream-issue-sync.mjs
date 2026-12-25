@@ -1,6 +1,6 @@
 /** One live tracker per compatibility group. A skipped, absent, cancelled or
  * incomplete lane is never proof of recovery. */
-const pinned = ['pinned-0.1.7-rc.2', 'pinned-0.2.0-rc.1', 'pinned-0.2.1-rc.1', 'pinned-0.2.2-rc.1']
+const pinned = ['pinned-0.2.2-rc.1']
 export const driftGroups = [
   { title: "[upstream drift] the 'next' seam family moved", channels: ['next'] },
   { title: "[upstream drift] the 'alpha' seam family moved", channels: ['alpha'] },

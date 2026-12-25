@@ -69,9 +69,9 @@
 
 | 层 | 机制 | 位置 | 触发 |
 |---|---|---|---|
-| L1 静态 | 所有 peer 必须声明**同一个**范围（可以是 `||` 联合）；dev 必须是该范围里的一个备选；peer 范围必须带 `-rc.`；宿主包不得进 `dependencies`；**联合范围里每个家族都必须在 `upstream.yml` 里被点名** | `scripts/check.mjs` #6 | 每次 `npm run check` |
+| L1 静态 | 所有 peer 必须声明**同一个**范围（可以是 `||` 联合）；dev 必须是该范围里的一个备选；peer 范围必须带 `-rc.`；宿主包不得进 `dependencies` | `scripts/check.mjs` #6 | 每次 `npm run check` |
 | L2 升级 | Renovate 把 `@deepseek-ai/*` 分组为一个 PR（peer 与 dev 同步升级），禁止自动合并 | `renovate.json` | 每周 |
-| L3 哨兵 | **移动通道** `next` / `alpha` 加每个已声明、且 `next` 不再覆盖的家族的**精确版本通道**，各自重装，跑 typecheck + 全量单测 + 静态闸门 + boot 冒烟；任一红则自动开/更新 issue：所有 pinned 旧家族共用一条跟踪单，next 与 alpha 分开。**scope watch**（`UPSTREAM-7`）：每周一同一 workflow 比对宿主包 `@deepseek-ai/*` 组成与 `scripts/upstream-baseline.json`，漂移即开 issue（SSH 四包收编单独点名，是 `UPSTREAM-6` 复评触发器）；**desktop watch**（`UPSTREAM-11`）每周一探 monorepo 桌面组合文件（§7.3）——private 桌面包的唯一覆盖 | `.github/workflows/upstream.yml` + `scripts/upstream-watch.mjs` | 每周一 + 每周四（alpha）+ 每日 tag-watch + 手动 |
+| L3 哨兵 | 三条 drift 通道（`next` / `alpha` / `pinned-0.2.2-rc.1`，其中底线 `0.1.7-rc.2` 由每次 PR 的 `ci.yml` 覆盖），重装后跑 typecheck + 全量单测 + 静态门 + boot 冒烟，自动汇总并关闭恢复的 issue；**desktop watch**（`UPSTREAM-11`）每周一无状态断言 `project-manager.ts` 仍含 `PROFILE_TEMPLATES.web` | `.github/workflows/upstream.yml` + `scripts/upstream-desktop.mjs` | 每周一 + 每周四 + 手动 |
 | L4 运行时 | 能力探测而非版本假设：可选服务 `ctx.get()` 判空、特性探测、双键回退、首用 fail-loud | `src/**`（见下） | 运行期 |
 
 L3 的判读：它红不代表要立刻改代码，而是**代表"上游已经变了，你需要看一眼"**——
@@ -84,14 +84,11 @@ npm 上 `@deepseek-ai/dsh` 家族有三个通道：`latest` → `next`（rc）�
 2026-09-10 当天就演示了这条链路有多快：alpha 的 `readByteRange` 上午还是"预警"，
 下午 `0.1.5-rc.1` 发布、**宿主包的 `latest` 直接指向它**。哨兵探移动通道，再加已声明家族的精确版本通道：
 
-| 通道 | 现在解析到 | 含义 |
+| 通道 | 解析目标 | 含义 |
 |---|---|---|
-| `next` | **`0.3.0-rc.1`**（2026-12-13 `npm view`；`latest` 仍是 `0.2.2-rc.5`） | 0.3.0 家族探针。联合 pin 的 `^0.3.0-rc.1` 覆盖同 tuple 的更晚预发布，不含 `0.3.0-alpha.*`。红了 = 已声明家族坏了 |
-| `alpha` | **`0.3.0-alpha.1`**（2026-12-13 `npm view`） | 下一代预警。`^0.3.0-rc.1` 不含 alpha（`alpha` < `rc`）。红了 = 提前看，不是合并阻断 |
-| `pinned-0.2.2-rc.1` | **`0.2.2-rc.1`** | `next` 已离开 0.2.2 线。精确版本通道。`^0.2.2-rc.1` 的 caret 仍覆盖同 tuple 的 `0.2.2-rc.5`（当前 `latest`） |
-| `pinned-0.2.1-rc.1` | **`0.2.1-rc.1`** | `next` 已离开 0.2.1 线。精确版本通道，安装配方与 `pinned-0.2.0-rc.1` 相同。`^0.2.1-rc.1` 的 caret 仍覆盖同 tuple 的 `0.2.1-rc.2` |
-| `pinned-0.2.0-rc.1` | **`0.2.0-rc.1`** | `next` 已离开 0.2.0 线。精确版本通道，安装配方与 `pinned-0.1.7-rc.2` 相同 |
-| `pinned-0.1.7-rc.2` | **`0.1.7-rc.2`** | 0.1.7 家族精确版本通道（`UPSTREAM-10`） |
+| `next` | 当前 rc 家族（`0.3.0-rc.*`） | 已声明主 rc 探针。红了 = 线上支持线坏了 |
+| `alpha` | 下一代 alpha | 提前预警，不是合并阻断 |
+| `pinned-0.2.2-rc.1` | `0.2.2-rc.1` | 前代稳定线精确回归通道（底线 `0.1.7-rc.2` 已由每 PR 的 `ci.yml` 持续覆盖） |
 
 > **`legacy`（0.1.2-rc.1）通道已于 2026-09-11 删除**（`UPSTREAM-4`）：所有者拍板 3080 不再安装本插件、
 > 后续不考虑 0.1.2 兼容，peer 范围随之收窄为单家族，再留一条 legacy 通道就是**验证一个我们不支持的家族**。
@@ -192,8 +189,7 @@ alpha 已经出现我们**从未依赖过的新包**：`@deepseek-ai/dsh-brand`�
    `setWindow(rows, cols)` 顺序相反、`terminalEnvironment` 必须报远端事实等）。
 3. **契约引用一律「包 + 版本 + 符号」**（§5.3）：上游 `dsh-subprocess-ssh` 的类与我方
    `SshSubprocessRuntime` **重名**，只写类名必然读错。
-4. **新包巡检（已自动化，`UPSTREAM-7`）**：`upstream.yml` 的 scope-watch 作业每周比对宿主包组成与 `scripts/upstream-baseline.json`（基线确认 = `node scripts/upstream-watch.mjs --write-baseline` 后提交）；SSH 四包被收编会在 issue 里单独点名（`UPSTREAM-6` 复评触发器）。手工核查仍可按 `ADR-0026` §6 的命令 `npm view`——
-   通道"绿"只证明**接缝**兼容，不证明上游没换赛道。
+4. **新包巡检（按需手工核查）**：旧的 baseline-diff 型 `scope-watch` / `tag-watch` 已于 2026-12-25 随 `INFRA-28` 退役（长期未认领导致噪声）。需要确认上游宿主组成或 SSH 四包动态时，直接按 `ADR-0026` §6 用 `npm view` 核查。
 
 ## 7. 桌面版（Electron 壳，`UPSTREAM-11`）
 
@@ -212,18 +208,7 @@ alpha 已经出现我们**从未依赖过的新包**：`@deepseek-ai/dsh-brand`�
    `sanitizeProfile` 回 web 模板 bundles 并**禁用第三方 bundle** ⇒ 桌面大版本更新后本插件可能需
    在 Plugins 页重启用（UAT D5 验证）。端口以应用内为准——档案写默认 19387，monorepo master
    已改 `--port 0` 临时端口 + IPC 回传 URL（D6 实机记录，消除档案漂移）。
-3. **哨兵盲区 + 每周探测（已自动化）**：三通道哨兵（tag/scope/drift）对桌面**全盲**——private
-   包不发 npm、无 dist-tag。`upstream.yml` 的 desktop-watch 作业每周一 05:00 UTC 拉取官方
-   monorepo（`deepseek-ai/deepseek-harness`，public、default branch `master`）**四个**组合定义
-   文件——`apps/desktop/package.json`（版本；与 `dsh` 同版本同日发布）、`apps/desktop/src/
-   project-manager.ts`（**组合分叉最早信号**）、`apps/desktop/src/core-package-set.ts`（桌面
-   运行时核心包 pin 集——「桌面组合 vs 我们 pin 的 web 家族」的直接机制文件）、
-   `apps/desktop-host/src/index.ts`（壳内宿主接线）——比对
-   `scripts/upstream-desktop-baseline.json` 的 sha256/bytes/version 指纹，变化开 issue；并对
-   `project-manager.ts` 持有**语义断言**（必须仍含 `PROFILE_TEMPLATES.web`——不变量断裂时
-   issue 直接点名「方案 1 前提失效」）。基线确认 =
-   `node scripts/upstream-desktop.mjs --write-baseline` 后提交。2026-10-11 实测：桌面=web 等价
-   性在 master 仍成立（桌面 `0.2.1-alpha.2` == 宿主 `alpha` 同版本）。
+3. **哨兵盲区 + 无状态每周探测**：drift 通道对桌面**全盲**（private 包不发 npm）。`upstream.yml` 的 `desktop-watch` 作业每周一 05:00 UTC 拉取官方 monorepo 的 `apps/desktop/src/project-manager.ts`，无状态断言其仍包含 `PROFILE_TEMPLATES.web`——不再维护 sha256 baseline JSON，只有桌面真正从 web 模板分叉时才开/更新告警 issue（见 `scripts/upstream-desktop.mjs`）。
 4. **实机 UAT 未跑（尾巴）**：桌面特有四点在 lab 复现不了——① Electron Node 进程里跑 ssh2
    （原生构建受阻时纯 JS 兜底）、② `dsh-app://app/` 源下我们通道的转发、③ 双端并跑同写
    注册表的并发、④ 被 disable 的 `-auto` picker 在桌面原生对话框语境下的行为。脚本：

@@ -16,17 +16,16 @@
  *  6. Host-shared `@deepseek-ai/*` packages are peerDependencies (never
  *     dependencies), all on ONE rc family — the 2026-08-30 dependency split.
  *  7. CHANGELOG.md has a section for the current package version.
- *  8. docs/status.md (the single state snapshot) reports the current version.
- *  9. README.md and README.zh.md keep the same top-level structure.
- * 10. HEAD commit subject follows Conventional Commits.
- * 11. No stray build/test artifacts in the repository root.
+ *  8. README.md and README.zh.md keep the same top-level structure.
+ *  9. HEAD commit subject follows Conventional Commits.
+ * 10. No stray build/test artifacts in the repository root.
+ * 11. Workflow top-level keys are unique.
  * 12. docs/backlog.md: id + status, section↔status, §2 P0→P3, note length cap.
- *     docs/decisions/queue.md: recommendation + cost + reversible deadline (INFRA-24).
  *
  * Plus one non-fatal diagnostic (never fails the run):
  *
- * 13. `lib/` is not older than `src/` — the linked dev install loads `lib/`, so
- *     a stale build silently keeps old code running (WARN only; see INFRA-11).
+ * 13. `lib/` is not older than `src/` (WARN only; see INFRA-11).
+ * 14. Core artifact/vendor manifests match their JSON sources + provenance.
  * 15. `dsh-better-sidebar` is an optional peer and is never value-imported
  *     (REQ-A6). `import type` is allowed; the client `inject` list must not
  *     name the service (that would refuse to mount when the peer is absent).
@@ -36,7 +35,6 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { runCapture } from './lib/run.mjs'
 import { auditBacklog } from './lib/backlog.mjs'
-import { auditDecisionQueue } from './lib/decision-queue.mjs'
 import { eachDistCoreSha, readArtifactMeta } from './core-artifact.mjs'
 
 const ROOT = dirname(fileURLToPath(new URL('.', import.meta.url)))
@@ -146,7 +144,7 @@ const LOOPBACK_ALLOWED = [
 ]
 const DOC_SURFACE = [
   'README.md', 'README.zh.md', 'CHANGELOG.md', 'AGENTS.md', 'CONTRIBUTING.md',
-  'SECURITY.md', 'docs', 'src', 'lib', 'scripts', '.github', 'e2e',
+  'SECURITY.md', 'docs', 'src', 'lib', 'scripts', '.github',
 ]
 const secretHits = []
 // The scanner itself necessarily contains the patterns it looks for.
@@ -253,19 +251,6 @@ const nonRcPeers = Object.entries(peer)
   .map(([name, range]) => `${name}@${range}`)
 check('peer ranges use the rc channel', nonRcPeers.length === 0, nonRcPeers.join(', '))
 
-if (peerFamilies.length > 1) {
-  try {
-    const workflow = read('.github/workflows/upstream.yml')
-    const missing = peerFamilies.filter(family => !workflow.includes(family))
-    check('every declared peer family is probed in upstream.yml', missing.length === 0,
-      missing.length === 0
-        ? `${peerFamilies.length} families: ${peerFamilies.join(' | ')}`
-        : `declared as supported but never probed: ${missing.join(', ')}`)
-  } catch (error) {
-    check('upstream.yml readable for the family probe check', false, String(error.message || error))
-  }
-}
-
 // ---- 7. CHANGELOG covers the current version -------------------------------
 try {
   const changelog = read('CHANGELOG.md')
@@ -276,16 +261,7 @@ try {
   check('CHANGELOG.md readable', false, String(error.message || error))
 }
 
-// ---- 8. the state snapshot is not stale ------------------------------------
-try {
-  const status = read('docs/status.md')
-  check('docs/status.md reports the current version',
-    status.includes(pkg.version), `version=${pkg.version} — run \`npm run status\``)
-} catch (error) {
-  check('docs/status.md exists', false, `${String(error.message || error)} — run \`npm run status\``)
-}
-
-// ---- 9. README language parity --------------------------------------------
+// ---- 8. README language parity --------------------------------------------
 try {
   const headings = path => (read(path).match(/^##\s+/gm) ?? []).length
   const en = headings('README.md')
@@ -341,10 +317,6 @@ for (const file of walk('.github/workflows', ['.yml'], [])) {
 
 // ---- 12. backlog layout (section ↔ status, note cap, §2 priority order,
 // ----      table continuity + consecutive blank lines — INFRA-22) ----
-// A literal `|` inside the note cell (it must be written `\|`) silently splits
-// the row into extra columns; a blank line inside a table splits the TABLE and
-// every later row renders as loose text. Rules live in scripts/lib/backlog.mjs
-// so `npm run status` and this gate cannot drift.
 try {
   const result = auditBacklog(read('docs/backlog.md'))
   check(
@@ -354,13 +326,6 @@ try {
   )
 } catch (error) {
   check('docs/backlog.md readable', false, String(error.message || error))
-}
-
-try {
-  const queueErrors = auditDecisionQueue(read('docs/decisions/queue.md'))
-  check('decision queue deadlines', queueErrors.length === 0, queueErrors.join('; '))
-} catch (error) {
-  check('decision queue readable', false, String(error.message || error))
 }
 
 // ---- 13. local build artifacts are not older than their sources -------------

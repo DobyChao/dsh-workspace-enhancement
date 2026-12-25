@@ -1,9 +1,7 @@
 # 实机测试矩阵（INFRA-19）
 
 > **这是实机 case 的唯一清单**（声明式：步骤 + 判定标准写死，任何有 browser-use 的
-> agent 照单执行）。它与两套既有资产互补、不重复：`e2e/`（Playwright，CI 内确定性
-> 断言，无 agent 能力要求）与 `docs/uat/R*.md`（历史轮次的验收脚本，本矩阵的素材
-> 来源）。UPSTREAM-8 的教训：typecheck / 单测 / boot 哨兵三层全绿也没拦住运行时
+> agent 照单执行），素材来自历史 `docs/uat/R*.md`。UPSTREAM-8 的教训：typecheck / 单测 / boot 哨兵三层全绿也没拦住运行时
 > 断点——**工具执行路径只有实机跑 agent 会话才走到**。
 
 ## 1. 两个 lab
@@ -13,9 +11,8 @@
 | win32 lab | Windows 宿主（dsh CLI 装在 Windows） | `pwsh -File scripts/dev-lab.ps1` | `http://127.0.0.1:50599/` |
 | Linux lab | **WSL 内** Linux 宿主（dsh CLI 装在 WSL） | `pwsh -File scripts/dev-lab-wsl.ps1`（内部 `wsl -e bash scripts/dev-lab-wsl.sh`） | `http://127.0.0.1:50600/`（WSL localhost 转发） |
 
-共同规则：lab 家族**跟 peer pin 走**（当前 `^0.1.7-rc.2`）；插件一律装 `npm pack`
-tarball（与真实发包一致）；绝不碰 3080 / 产品 `~/.dsh`。改动要进 lab 的固定动作见
-`AGENTS.md` §3。
+共同规则：lab 家族**跟当前 peer pin 走**；插件一律装 `npm pack`
+tarball（与真实发包一致）；绝不碰 3080 / 产品 `~/.dsh`。
 
 **远程目标前置**：远程类 case 需要一台可 ssh 的目标。推荐就在 lab 机器上解决——
 WSL 内跑 `sudo apt install openssh-server`（win32 lab 以 WSL 的 sshd 为目标，
@@ -37,9 +34,9 @@ case 数量纪律：**每条 case 必须有真实事故背书**（锚点列）�
 
 前置：目标 lab 已 boot；浏览器打开入口 URL（token 会话）；一台可 ssh 目标（§1）。
 
-> **CI 通道（INFRA-23，2026-10-11 起）**：M3–M5 的断言半已被 `npm run e2e:l1`
-> （`scripts/e2e-l1/`：假模型 headless + sshd 容器）搬进 CI 每 PR 自动跑；本表的
-> M3–M5 仍保留（浏览器渲染面 + 双 lab 维度），M6/M7 的浏览器半**只能**走本表。
+> **CI 手动通道（`INFRA-23` / `INFRA-28`）**：M3–M5 的断言半可经 `npm run e2e:l1`
+> （`scripts/e2e-l1/`：假模型 headless + sshd 容器）或在 CI 中 `workflow_dispatch`（`e2e_l1=true`）跑；本表的
+> M3–M5 仍保留（浏览器渲染面 + 双 lab 维度），M6/M7 的浏览器半走本表。
 
 | # | case | 步骤要点 | 判定（全过才算 pass） | 锚点 |
 |---|---|---|---|---|
@@ -79,10 +76,7 @@ case 数量纪律：**每条 case 必须有真实事故背书**（锚点列）�
 
 ## 5. 执行协议（跨 agent）
 
-1. **能力预检**：执行前跑 `npm run preflight`（环境面：node/npm/git/gh/wsl/端口/lab/打包产物）+ agent 自报能力（browser-use 等探测不了的）。本矩阵要求：`browser-use`（视觉判定 + 交互）、
-   `shell`（起 lab）、`wsl`（Linux lab）。**缺任一 → 不静默跳过**：把对应 backlog 行
-   标 `blocked`，备注 `agent-missing:<cap>`，在 PR/汇报里写明「待人工实机」或换有
-   能力的 agent 执行。环境类能力（wsl/端口/ssh 目标）预检失败同样 blocked。
+1. **前置检查**：本矩阵要求 `browser-use`（视觉判定 + 交互）、`shell`（起 lab）、`wsl`（Linux lab）。缺少对应能力时在 PR/汇报里明确标注「待人工实机」，不静默当成通过。
 2. **结果记录**：PR 描述或 round 报告贴结果表（模板：case × lab × pass/fail/blocked
    × 一句话证据，截图/文本摘录各留关键一条）。
 3. **判定从严**：任何一条 fail → PR 不得标记可合并；blocked ≠ pass。

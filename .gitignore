@@ -15,12 +15,6 @@ dev-harness/
 *.tmp
 .tmp/
 
-# E2E evidence: screenshots/traces live in CI artifacts or a local run,
-# never in git (see docs/testing.md).
-e2e/artifacts/
-e2e/test-results/
-playwright-report/
-
 # OS / editor
 .DS_Store
 Thumbs.db
