@@ -10,9 +10,9 @@
 | package.json 版本 | `0.3.0` |
 | npm 已发布版本 | `0.3.0` |
 | 最新 tag | `v0.3.0` |
-| 分支 / HEAD | `HEAD` / `de57b4d` |
-| HEAD 提交 | `docs(status): refresh generated snapshot after BUG-33 backlog pointer` (2026-12-25) |
-| 与远端 | 4 ahead / 0 behind origin/master |
+| 分支 / HEAD | `HEAD` / `9fb2c6a` |
+| HEAD 提交 | `docs(status): refresh generated snapshot after rebasing BUG-33` (2026-12-25) |
+| 与远端 | 5 ahead / 0 behind origin/master |
 
 ## 质量
 
