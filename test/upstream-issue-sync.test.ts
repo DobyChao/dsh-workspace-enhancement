@@ -21,10 +21,10 @@ test('every upstream matrix channel belongs to exactly one tracker', () => {
   assert.match(source, /needs: drift/)
   assert.match(source, /actions: read/)
 })
-test('four legacy failures are aggregated independently from next and alpha', () => {
+test('pinned legacy failures are aggregated independently from next and alpha', () => {
   const result = classifyDrift(channels.map((c: string) => job(c, c.startsWith('pinned') ? 'failure' : 'success', c.startsWith('pinned') ? 'failure' : 'success')))
   assert.deepEqual(result.map(x => x.state), ['passed', 'passed', 'failed'])
-  assert.equal(result[2]!.lanes.length, 4)
+  assert.equal(result[2]!.lanes.length, 1)
   assert.match(renderDriftReport(result[2]!, 'https://example.test/run/1'), /pinned-0\.2\.2-rc\.1/)
 })
 test('partial or skipped boot cannot close a legacy tracker; a single failure still alerts', () => {
@@ -81,6 +81,28 @@ test('no evidence causes zero writes; complete recovery closes only bot tracker'
   await syncAlert({ github: human.github, repo, title, state: 'passed', report: 'all green' })
   assert.deepEqual(human.calls, [])
 })
+test('passing only pinned-0.2.2-rc.1 never auto-closes legacy 4-family issue #115', async () => {
+  const legacyTitle = '[upstream drift] pinned legacy host families'
+  assert.notEqual(driftGroups[2]!.title, legacyTitle)
+  const f = fake([{ number: 115, title: legacyTitle, user: bot }])
+  const group = classifyDrift(channels.map((c: string) => job(c)))[2]!
+  assert.equal(group.state, 'passed')
+  assert.equal(await syncAlert({ github: f.github, repo, title: group.title, state: group.state, report: 'green' }), 'unchanged')
+  assert.deepEqual(f.calls, [])
+})
+
+test('passing stateless desktop-watch never auto-closes legacy 4-file desktop baseline issue #79', async () => {
+  const workflow = readFileSync(new URL('../.github/workflows/upstream.yml', import.meta.url), 'utf8')
+  const match = /Sync desktop invariant alert[\s\S]*?const title = '([^']+)'/.exec(workflow)
+  assert.ok(match !== null, 'desktop-watch alert title must exist in upstream.yml')
+  const desktopTitle = match[1]!
+  const legacyDesktopTitle = '[upstream watch] the desktop composition moved'
+  assert.notEqual(desktopTitle, legacyDesktopTitle)
+  const f = fake([{ number: 79, title: legacyDesktopTitle, user: bot }])
+  assert.equal(await syncAlert({ github: f.github, repo, title: desktopTitle, state: 'passed', report: 'holds' }), 'unchanged')
+  assert.deepEqual(f.calls, [])
+})
+
 test('old revision and feature branch must not mutate canonical trackers', async () => {
   const { github } = fake()
   const context = { payload: { repository: { default_branch: 'master' } }, repo, ref: 'refs/heads/master', sha: 'latest' }

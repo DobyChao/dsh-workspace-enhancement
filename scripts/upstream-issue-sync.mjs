@@ -1,10 +1,12 @@
 /** One live tracker per compatibility group. A skipped, absent, cancelled or
  * incomplete lane is never proof of recovery. */
-const pinned = ['pinned-0.1.7-rc.2', 'pinned-0.2.0-rc.1', 'pinned-0.2.1-rc.1', 'pinned-0.2.2-rc.1']
+const pinned = ['pinned-0.2.2-rc.1']
 export const driftGroups = [
   { title: "[upstream drift] the 'next' seam family moved", channels: ['next'] },
   { title: "[upstream drift] the 'alpha' seam family moved", channels: ['alpha'] },
-  { title: '[upstream drift] pinned legacy host families', channels: pinned },
+  // Distinct title from legacy 4-family tracker #115 (`[upstream drift] pinned legacy host families`)
+  // so a green 0.2.2 run cannot silently auto-close #115 after retiring 0.1.7–0.2.1.
+  { title: '[upstream drift] pinned supported host families (0.2.2)', channels: pinned },
 ]
 const marker = '<!-- upstream-sentinel:rolling-report -->'
 const isBotIssue = issue => issue?.user?.login === 'github-actions[bot]'

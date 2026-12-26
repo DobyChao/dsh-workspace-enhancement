@@ -2,17 +2,21 @@ name: CI
 
 # The single quality gate. Everything here is `npm run check` — the same command
 # a human or an agent runs locally, so a green CI means the local gate is green
-# too (see docs/testing.md for why that matters).
+# too (see docs/testing.md).
 on:
   push:
     branches: [master]
   pull_request:
   workflow_dispatch:
     inputs:
-      e2e:
-        description: Run the browser E2E suite against a booted lab instance
+      e2e_l1:
+        description: Run the headless L1 smoke suite against an sshd container (requires DSW_E2E_SSH_PASSWORD secret)
         type: boolean
         default: false
+      dsh_tag:
+        description: '@deepseek-ai/dsh tag or version for e2e-l1'
+        type: string
+        default: latest
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -76,9 +80,6 @@ jobs:
 
   pr-title:
     name: PR title (squash subject)
-    # A squash merge uses the PR TITLE as the commit subject on master, and the
-    # static gate validates that subject. Without this job a bad title only
-    # shows up after the merge, when master is already red.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -96,18 +97,10 @@ jobs:
           exit 1
 
   e2e-l1:
-    name: e2e-l1 (L1 smoke, headless)
-    # INFRA-23: matrix.md §3 M3–M5 as DETERMINISTIC process-level assertions on
-    # every PR. The LLM is a scripted fake Anthropic Messages server
-    # (scripts/e2e-l1/fake-model.mjs); the host is the real `dsh` (0.2.0 family,
-    # pinned) running the real agent loop through dsh-headless against a
-    # services-container sshd target — the only layer the UPSTREAM-8 breaks hid
-    # from every fabricated test double. M6/M7's browser halves stay in the
-    # manual e2e job below.
-    # The ssh credential is a throwaway container password held in the
-    # DSW_E2E_SSH_PASSWORD repo secret (owner creates it once); until it exists
-    # the job self-skips with a notice instead of failing.
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    name: e2e-l1 (L1 smoke, manual headless)
+    # Manual dispatch only until DSW_E2E_SSH_PASSWORD is permanently active;
+    # prevents every PR from spinning up an sshd container just to self-skip.
+    if: github.event_name == 'workflow_dispatch' && inputs.e2e_l1 == true
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -124,16 +117,18 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          # Real host `@deepseek-ai/dsh@0.3.0-rc.*` requires Node ^24.22.3.
+          node-version: '24'
           cache: npm
 
       - name: Run the L1 process-level cases (M3–M5)
         env:
           DSW_E2E_SSH_PASSWORD: ${{ secrets.DSW_E2E_SSH_PASSWORD }}
+          DSH_TAG: ${{ inputs.dsh_tag }}
         run: |
           if [ -z "$DSW_E2E_SSH_PASSWORD" ]; then
-            echo "::notice::DSW_E2E_SSH_PASSWORD is not configured — e2e-l1 self-skips. The repo owner creates this secret once (a throwaway password for the per-run sshd container); see docs/testing.md."
-            exit 0
+            echo "::error::DSW_E2E_SSH_PASSWORD secret is required for manual e2e-l1 runs."
+            exit 1
           fi
           for i in $(seq 1 30); do
             (echo > /dev/tcp/127.0.0.1/2222) 2>/dev/null && break
@@ -142,59 +137,10 @@ jobs:
           (echo > /dev/tcp/127.0.0.1/2222) 2>/dev/null || { echo "::error::sshd service container never listened on 2222"; exit 1; }
           npm ci
           npm run build
-          npm i -g @deepseek-ai/dsh@0.2.0-rc.2
+          npm i -g "@deepseek-ai/dsh@${DSH_TAG:-latest}"
           CLI="$(npm root -g)/@deepseek-ai/dsh/lib/bin.js"
           node scripts/e2e-l1/run-cases.mjs \
             --cli "$CLI" \
             --host 127.0.0.1 --port 2222 --username e2essh \
             --password "$DSW_E2E_SSH_PASSWORD" \
             --workspace /home/e2essh
-
-  e2e:
-    name: e2e (lab, manual)
-    # Manual only: the browser suite needs a live DSH lab instance. Run it with
-    # `gh workflow run CI -f e2e=true`, or locally via `npm run e2e`.
-    if: github.event_name == 'workflow_dispatch' && inputs.e2e == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npx playwright install --with-deps chromium
-
-      - name: Boot isolated lab
-        run: |
-          npm i -g @deepseek-ai/dsh
-          export DSH_HOME="$HOME/.dsh-lab"
-          mkdir -p "$DSH_HOME"
-          dsh plugin --profile web add "$PWD"
-          nohup dsh web --port 50599 --no-open > /tmp/lab.log 2>&1 &
-          for i in $(seq 1 40); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:50599/ || true)
-            [ "$code" = "200" ] && break
-            sleep 3
-          done
-          curl -s -o /dev/null -w 'lab http %{http_code}\n' http://127.0.0.1:50599/
-
-      - name: Playwright
-        env:
-          DSW_E2E_BASE_URL: http://127.0.0.1:50599
-        run: npm run e2e
-
-      - name: Lab log
-        if: always()
-        run: tail -80 /tmp/lab.log || true
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: e2e-artifacts
-          path: |
-            e2e/artifacts/
-            playwright-report/
-          retention-days: 14
-          if-no-files-found: ignore

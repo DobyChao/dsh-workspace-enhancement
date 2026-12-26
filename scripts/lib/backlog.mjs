@@ -16,7 +16,6 @@ export const SECTION_STATUSES = {
   3: ['blocked'],
   4: ['done', 'shipped'],
   5: ['dropped'],
-  6: ['blocked', 'todo'],
 }
 
 /** Visible-note ceiling (markdown links count as their label). */
@@ -26,7 +25,6 @@ export const NOTE_MAX = {
   3: 220,
   4: 160,
   5: 120,
-  6: 140,
 }
 
 const PRIORITY_RANK = { P0: 0, P1: 1, P2: 2, P3: 3 }
@@ -141,7 +139,7 @@ export function auditBacklog(markdown) {
     seen.add(row.id)
     const allowed = SECTION_STATUSES[row.section]
     if (allowed === undefined) {
-      errors.push(`${row.id}: row sits outside §1–§6`)
+      errors.push(`${row.id}: row sits outside §1–§5`)
     } else if (!allowed.includes(row.status)) {
       errors.push(`${row.id}: status '${row.status}' does not belong in §${row.section} (${allowed.join('|')})`)
     }

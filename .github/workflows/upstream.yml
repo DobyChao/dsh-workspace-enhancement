@@ -1,34 +1,14 @@
 name: Upstream drift
 
 # Sentinel for "the host moved and nobody told us".
-#
-# @deepseek-ai/dsh ships fast with no changelog and no public issue tracker, so
-# this job is the notification channel: it reinstalls the seam packages from a
-# published dist-tag and runs the gate against them.
-#
-# Two channels are probed on purpose:
-#   next  — the rc family our peers anchor. Red means the family we already
-#           claim to support moved: look now. (Resolves to 0.1.5-rc.2 as of
-#           2026-09-11 — the line that added `FileSystem.readByteRange`
-#           (UPSTREAM-1) and moved the Connection seam (UPSTREAM-3).)
-#   alpha — the NEXT generation (0.1.5-alpha.x at the time of writing; it already
-#           pulls packages we do not depend on, e.g. @deepseek-ai/dsh-brand and
-#           @deepseek-ai/dsh-invariants). Alpha is where seam breaks land first;
-#           when alpha content is promoted to rc our plugin must already be
-#           adapted. A red alpha run is an EARLY WARNING with a longer fuse, not
-#           a merge blocker — but it opens/updates an issue so it cannot be
-#           missed. See docs/compatibility.md.
-#
-# The `legacy` channel (0.1.2-rc.1, the family the 3080 deployment used to run)
-# was REMOVED on 2026-09-11 by owner decision: the plugin no longer claims any
-# 0.1.2 support (the 0.1.5 line moved the Connection seam and the slot catalogue),
-# so the peer range is a single family and one row would be a fiction.
+# Probes our declared support window (`^0.2.2-rc.1 || ^0.3.0-rc.1`) plus `alpha`
+# on Node 24 (required by `@deepseek-ai/dsh >= 0.2.2`), plus two zero-baseline
+# stateless probes: desktop web-template invariant and host latest/SSH signals.
 on:
   schedule:
-    - cron: '0 3 * * 1' # Monday 03:00 UTC — next + alpha
-    - cron: '0 3 * * 4' # Thursday 03:00 UTC — alpha gets its own slot
-    - cron: '0 4 * * *' # Daily 04:00 UTC — dist-tag watch (INFRA-20)
-    - cron: '0 5 * * 1' # Monday 05:00 UTC — desktop composition watch (UPSTREAM-11)
+    - cron: '0 3 * * 1' # Monday 03:00 UTC — drift matrix
+    - cron: '0 3 * * 4' # Thursday 03:00 UTC — mid-week drift check
+    - cron: '0 5 * * 1' # Monday 05:00 UTC — stateless desktop & host signals
   workflow_dispatch:
 
 permissions:
@@ -40,63 +20,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # INFRA-20: the 2026-09-28 `latest` flip to 0.1.7-rc.2 was noticed by the
-  # owner's eye, not by a sentinel — the weekly drift only sees a family when
-  # it runs, and scope-watch diffs composition, not tags. Tag movement is the
-  # cheapest upstream signal (seconds, zero deps), so it gets a DAILY probe:
-  # `latest` moving = new installs change family (peer-pin policy); `next`
-  # moving = the drift family moved (dispatch drift instead of waiting);
-  # `alpha` = early warning. Acknowledge = regenerate the baseline and commit.
-  tag-watch:
-    name: dist-tag watch
-    runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 4 * * *'
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Watch the @deepseek-ai/dsh dist-tags
-        id: tags
-        run: node scripts/upstream-tags.mjs
-
-      - name: Open or update the tag-watch issue
-        if: steps.tags.outcome == 'success'
-        uses: actions/github-script@v7
-        env:
-          WATCH_CHANGED: ${{ steps.tags.outputs.signal }}
-        with:
-          script: |
-            const fs = require('fs')
-            const title = '[upstream watch] the @deepseek-ai/dsh dist-tags moved'
-            const changed = process.env.WATCH_CHANGED === "changed"
-            const { syncAlert, isCurrentDefaultBranch } = await import(require("url").pathToFileURL(require("path").resolve("scripts/upstream-issue-sync.mjs")).href)
-            if (!await isCurrentDefaultBranch(github, context)) return
-            const body = changed ? [
-              fs.readFileSync('.tmp/upstream-tags-report.md', 'utf8'),
-              '',
-              `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              '',
-              'This is the tag watch (INFRA-20): dist-tag movement of the HOST package is the family signal (the seam packages\' own latest tags are frozen noise). Daily, deliberately cheap — the weekly drift stays the deep probe.',
-              '',
-              'See `docs/compatibility.md` §3.1.',
-            ].join('\n') : 'Baseline matches. Run: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId
-            await syncAlert({ github, repo: context.repo, title, state: changed ? "failed" : process.env.WATCH_CHANGED === "unchanged" ? "passed" : "unverified", report: body })
-
-
-  # UPSTREAM-11: the desktop app is invisible to EVERY sentinel above — its
-  # packages (@deepseek-ai/dsh-desktop / -desktop-host) are private and never
-  # touch npm, so neither the tag watch nor the scope watch can see it. The
-  # desktop profile is initialized from PROFILE_TEMPLATES.web, so the day the
-  # composition template stops being web-shaped is the day the plugin's four
-  # coupling surfaces silently stop applying. This job diffs the three
-  # composition-defining files of the monorepo default branch against the
-  # committed baseline (`scripts/upstream-desktop-baseline.json`) and opens an
-  # issue on any movement. Acknowledging = regenerate the baseline, commit.
-  # Weekly (Monday 05:00 UTC, after the deep probes); manual dispatch runs it.
+  # UPSTREAM-11: private desktop packages never touch npm. Assert the single
+  # structural invariant (`PROFILE_TEMPLATES.web` in non-comment code) without
+  # any baseline file.
   desktop-watch:
-    name: desktop composition watch
+    name: desktop template invariant
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 5 * * 1'
     permissions:
@@ -105,112 +33,69 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Watch the desktop monorepo composition
+      - name: Check desktop web-template invariant
         id: desktop
         run: node scripts/upstream-desktop.mjs
 
-      - name: Open or update the desktop-watch issue
+      - name: Sync desktop invariant alert
         if: steps.desktop.outcome == 'success'
         uses: actions/github-script@v7
         env:
-          WATCH_CHANGED: ${{ steps.desktop.outputs.signal }}
+          SIGNAL: ${{ steps.desktop.outputs.signal }}
         with:
           script: |
             const fs = require('fs')
-            const title = '[upstream watch] the desktop composition moved'
-            const changed = process.env.WATCH_CHANGED === "changed"
+            const title = '[upstream watch] desktop web-template invariant broke'
+            const signal = process.env.SIGNAL
             const { syncAlert, isCurrentDefaultBranch } = await import(require("url").pathToFileURL(require("path").resolve("scripts/upstream-issue-sync.mjs")).href)
             if (!await isCurrentDefaultBranch(github, context)) return
-            const body = changed ? [
-              fs.readFileSync('.tmp/upstream-desktop-report.md', 'utf8'),
-              '',
-              `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              '',
-              'This is the desktop watch (UPSTREAM-11): the private desktop packages never touch npm, so the tag/scope/drift sentinels are all blind to the desktop composition — this file-diff probe is the only coverage.',
-              '',
-              'See `docs/compatibility.md` §7 and `docs/notes/upstream11-desktop-survey.md`.',
-            ].join('\n') : 'Baseline matches. Run: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId
-            await syncAlert({ github, repo: context.repo, title, state: changed ? "failed" : process.env.WATCH_CHANGED === "unchanged" ? "passed" : "unverified", report: body })
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            const body = signal === 'failed'
+              ? `${fs.readFileSync('.tmp/upstream-desktop-report.md', 'utf8')}\n\nRun: ${runUrl}`
+              : `Desktop web-template invariant holds. Run: ${runUrl}`
+            await syncAlert({ github, repo: context.repo, title, state: signal === 'failed' ? 'failed' : signal === 'passed' ? 'passed' : 'unverified', report: body })
 
-  # UPSTREAM-7: the drift channels below only reinstall the seam family this
-  # repo DECLARES, so a green channel says nothing about packages we do not
-  # depend on — the 0.1.6 line shipped a whole official SSH runtime family
-  # that way (ADR-0026 §5). This job diffs the @deepseek-ai composition of the
-  # host packages (dsh / dsh-web-app, per dist-tag) against the committed
-  # baseline (`scripts/upstream-baseline.json`) and opens an issue on any
-  # addition/removal, with the SSH four-pack called out as the UPSTREAM-6
-  # reevaluation trigger. Acknowledging = regenerate the baseline, commit.
-  # Weekly (rides the Monday next+alpha slot); manual dispatch also runs it.
-  scope-watch:
-    name: scope watch
+  # INFRA-28: zero-baseline host signals (dsh@latest inside declared peers +
+  # official SSH four-pack absent from default host composition).
+  signals-watch:
+    name: host latest and SSH signals
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 3 * * 1'
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 5 * * 1'
     permissions:
       contents: read
       issues: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Watch the @deepseek-ai host composition
-        id: watch
-        run: node scripts/upstream-watch.mjs
+      - name: Check stateless upstream host signals
+        id: signals
+        run: node scripts/upstream-signals.mjs
 
-      - name: Open or update the scope-watch issue
-        if: steps.watch.outcome == 'success'
+      - name: Sync upstream host signal alert
+        if: steps.signals.outcome == 'success'
         uses: actions/github-script@v7
         env:
-          WATCH_CHANGED: ${{ steps.watch.outputs.signal }}
+          SIGNAL: ${{ steps.signals.outputs.signal }}
         with:
           script: |
             const fs = require('fs')
-            const title = '[upstream watch] the @deepseek-ai host composition changed'
-            const changed = process.env.WATCH_CHANGED === "changed"
+            const title = '[upstream watch] host latest or default SSH composition requires attention'
+            const signal = process.env.SIGNAL
             const { syncAlert, isCurrentDefaultBranch } = await import(require("url").pathToFileURL(require("path").resolve("scripts/upstream-issue-sync.mjs")).href)
             if (!await isCurrentDefaultBranch(github, context)) return
-            const body = changed ? [
-              fs.readFileSync('.tmp/upstream-watch-report.md', 'utf8'),
-              '',
-              `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              '',
-              'This is the scope watch (UPSTREAM-7): the drift channels only reinstall the seam family this repo declares, so capability packages outside that list arrive silently unless this check rings.',
-              '',
-              'See `docs/compatibility.md` §3.1 and `docs/decisions/ADR-0026-upstream-ssh-runtime.md` §5.',
-            ].join('\n') : 'Baseline matches. Run: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId
-            await syncAlert({ github, repo: context.repo, title, state: changed ? "failed" : process.env.WATCH_CHANGED === "unchanged" ? "passed" : "unverified", report: body })
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            const body = signal === 'failed'
+              ? `${fs.readFileSync('.tmp/upstream-signals-report.md', 'utf8')}\n\nRun: ${runUrl}`
+              : `Host latest is within declared peers and default host has no official SSH packages. Run: ${runUrl}`
+            await syncAlert({ github, repo: context.repo, title, state: signal === 'failed' ? 'failed' : signal === 'passed' ? 'passed' : 'unverified', report: body })
 
   drift:
     name: drift (${{ matrix.channel }})
     runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 3 * * 1' || github.event.schedule == '0 3 * * 4'
     strategy:
       fail-fast: false
       matrix:
-        # Version extraction takes the LAST whitespace token of `npm view`'s last
-        # line and strips quotes: npm >= 11 prints multi-match output as
-        # `name@ver 'ver'` (both forms, sometimes on one line) — a bare `tail -1`
-        # yielded a spec fragment that broke `npm install` (2026-09-25:
-        # dsh-code-runtime mangled into `pkg@scope/pkg@0.1.5-rc.3 '0.1.5-rc.3'`
-        # → 404 → boot smoke died).
-        # `tag:` resolves every host-shared package through a dist-tag; `family:`
-        # pins them all to one exact version.
-        # The union peer pin claims FIVE families:
-        # `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1`.
-        # 0.3.0 rides the moving `next` tag. Host `next` is 0.3.0-rc.1 and
-        # `latest` is 0.2.2-rc.5 as of 2026-12-13 (`npm view`). `alpha` is
-        # 0.3.0-alpha.1, which `^0.3.0-rc.1` does not include (`alpha` < `rc`).
-        # `^0.2.2-rc.1` still covers later prereleases of that tuple, including
-        # 0.2.2-rc.5, and not 0.2.2-alpha.*.
-        # Families `next` no longer installs keep an exact channel:
-        # pinned-0.2.2-rc.1, pinned-0.2.1-rc.1, pinned-0.2.0-rc.1, pinned-0.1.7-rc.2.
-        # Those channels stay while peer still names the family (check.mjs
-        # gate 6 greps upstream.yml and the channel must actually install it).
-        # Retiring one means narrowing peer; that is an owner decision and is
-        # not done here. The 2026-10-29 red on the two older pins (issues
-        # #90 / #92) was check:static's overdue decision-queue deadline, the
-        # same failure as next and alpha that day; typecheck and npm test
-        # passed. Run 44522889580 (2026-11-19, master 46cd48a, next=0.2.2-rc.5)
-        # was green on all five channels, including boot.
-        # Every seam peer publishes these versions, so the install step is the
-        # existing tag-or-exact recipe.
         include:
           - channel: next
             tag: next
@@ -221,21 +106,13 @@ jobs:
           - channel: pinned-0.2.2-rc.1
             tag: ''
             family: 0.2.2-rc.1
-          - channel: pinned-0.2.1-rc.1
-            tag: ''
-            family: 0.2.1-rc.1
-          - channel: pinned-0.2.0-rc.1
-            tag: ''
-            family: 0.2.0-rc.1
-          - channel: pinned-0.1.7-rc.2
-            tag: ''
-            family: 0.1.7-rc.2
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          # Real host `@deepseek-ai/dsh` 0.2.2+ requires Node 24 (`^24.22.3` on 0.3.0-rc.4+).
+          node-version: '24'
           cache: npm
 
       - name: Install (pinned family)
@@ -247,45 +124,24 @@ jobs:
 
       - name: Install the '${{ matrix.channel }}' seam family
         id: family
-        # --legacy-peer-deps: the probe deliberately installs a family that our
-        # peer ranges may not satisfy (alpha), or an older one than the dev deps
-        # resolve (legacy); npm would otherwise refuse with ERESOLVE.
         run: |
           set -o pipefail
           PKGS=""
           NAMES="$(node -e "console.log(Object.keys(require('./package.json').peerDependencies).filter(n=>n.startsWith('@deepseek-ai/dsh-')).join(' '))")"
-          if [ -n "${{ matrix.family }}" ]; then
-            for name in $NAMES; do
-              v="$(npm view "$name@${{ matrix.family }}" version 2>/dev/null | tail -1 | awk '{print $NF}' | tr -d "'" | sed -E 's/.*@//' || true)"
-              if [ -n "$v" ]; then
-                PKGS="$PKGS $name@$v"
-              else
-                echo "::warning::$name has no ${{ matrix.family }} release — skipped"
-              fi
-            done
-          else
-            for name in $NAMES; do
-              v="$(npm view "$name@${{ matrix.tag }}" version 2>/dev/null | tail -1 | awk '{print $NF}' | tr -d "'" | sed -E 's/.*@//' || true)"
-              if [ -n "$v" ]; then
-                PKGS="$PKGS $name@$v"
-              else
-                echo "::warning::$name has no '${{ matrix.tag }}' tag — skipped"
-              fi
-            done
-          fi
+          WANT="${{ matrix.family }}"
+          if [ -z "$WANT" ]; then WANT="${{ matrix.tag }}"; fi
+          for name in $NAMES; do
+            v="$(npm view "$name@$WANT" version 2>/dev/null | tail -1 | awk '{print $NF}' | tr -d "'" | sed -E 's/.*@//' || true)"
+            if [ -n "$v" ]; then
+              PKGS="$PKGS $name@$v"
+            else
+              echo "::warning::$name has no '$WANT' release — skipped"
+            fi
+          done
           echo "family=$PKGS" >> "$GITHUB_OUTPUT"
           echo "installing:$PKGS"
           npm install --no-save --legacy-peer-deps $PKGS 2>&1 | tail -25
 
-          # Second pass — the family's OWN requirements. Our peer list is not the
-          # whole family: 0.1.5's dsh-subprocess declares @deepseek-ai/dsh-http-proxy
-          # as a PEER, and `--legacy-peer-deps` (needed to install a family our
-          # ranges may not satisfy) deliberately skips auto-installing peers — so
-          # it was never installed and three suites died with
-          # ERR_MODULE_NOT_FOUND before reaching any assertion. Whatever the
-          # installed family itself requires must resolve through the same channel.
-          WANT="${{ matrix.family }}"
-          if [ -z "$WANT" ]; then WANT="${{ matrix.tag }}"; fi
           MISSING="$(node -e "
             const fs = require('fs');
             const peers = Object.keys(require('./package.json').peerDependencies).filter((n) => n.startsWith('@deepseek-ai/dsh-'));
@@ -310,28 +166,15 @@ jobs:
             done
             if [ -n "$DEPS" ]; then
               echo "family closure:$DEPS"
-              # Reinstall the family specs TOGETHER with the closure: every
-              # `npm install --no-save <specs>` reifies the whole tree from
-              # package.json, so a closure-only install silently reverts the
-              # channel family back to the lockfile's (the 2026-09-15 alpha run
-              # installed 0.1.6-alpha.1 and this step swapped it back to rc.2).
               npm install --no-save --legacy-peer-deps $PKGS $DEPS 2>&1 | tail -10
             else
               echo "::warning::family closure needed but unresolved on '$WANT': $MISSING"
             fi
           fi
-          # Diagnostics: a family member's own dependencies are exactly what a
-          # probe must not silently get wrong (this is what hid the 0.1.5
-          # dsh-http-proxy gap behind three unrelated-looking suite failures).
           echo "closure probe: want=$WANT missing=[$MISSING]"
           ls node_modules/@deepseek-ai | sort | tr '\n' ' ' | head -c 900; echo
-          node -e "for (const n of ['@deepseek-ai/dsh-http-proxy']) { try { console.log(n + ' -> ' + require.resolve(n + '/package.json')) } catch { console.log(n + ' -> UNRESOLVED') } }" || true
 
       - name: Print resolved family
-        # The anchor assertion exists because `npm install | tail` once swallowed
-        # a failed alpha install: the 2026-09-14 run (34824542756) kept testing
-        # rc.2 on the alpha job while claiming to probe alpha. Fail loudly when
-        # the channel did not take effect on the family anchor.
         run: |
           node -e "for (const n of Object.keys(require('./package.json').peerDependencies).filter(n=>n.startsWith('@deepseek-ai/dsh-'))) { try { console.log('  '+n+'@'+require('./node_modules/'+n+'/package.json').version) } catch { console.log('  '+n+'@MISSING') } }"
           WANT="${{ matrix.family }}"
@@ -354,17 +197,9 @@ jobs:
       - name: Family / gate check (this is the drift signal)
         run: npm run check:static
 
-      # `lib/` is a build product and is not committed, so the smoke needs it.
       - name: Build the row for the boot smoke
         run: npm run build
 
-      # The gates above stop at "it compiles against the family" — they never
-      # load a host, which is why the 0.1.5 line could fail at BOOT (the
-      # `/dsw` mount reading `owner.webServer` on a context without it) while
-      # every static gate stayed green: `dsh-workspace-enhancement/web` took the
-      # whole plugin tree down with `cannot get property "webServer" without
-      # inject`. This step boots the REAL host of the channel against a throwaway
-      # DSH_HOME and asserts the surface the row must provide.
       - name: Boot smoke — the row must survive a real host (${{ matrix.channel }})
         run: |
           set -o pipefail
@@ -378,24 +213,6 @@ jobs:
           echo "boot host: @deepseek-ai/dsh@$HOST"
           npm install --no-save --legacy-peer-deps "@deepseek-ai/dsh@$HOST" 2>&1 | tail -5
           ls node_modules/@deepseek-ai/dsh/lib/bin.js
-          # --legacy-peer-deps above is required (the repo's dev tree may sit on a
-          # different family than the channel; plain resolution would ERESOLVE),
-          # but it also skips the CLI's OWN peers — and @deepseek-ai/dsh-app-boot
-          # imports its peer @deepseek-ai/cordis-plugin-group at boot, which no
-          # regular dependency carries. Without this closure the host died with
-          # ERR_MODULE_NOT_FOUND before printing its URL on BOTH channels
-          # (2026-09-14 run 34824542756, issues #7/#9) and none of the smoke's
-          # assertions ever ran. Close the CLI tree's @deepseek-ai/* graph in a
-          # fixpoint loop that pins EVERY walked dep to an explicit spec (channel
-          # tag first, but the requirer's declared range wins when the channel
-          # pin is stale) — not just the ABSENT ones: the repo's own lockfile
-          # leaves @deepseek-ai packages of the older family in node_modules,
-          # and a 0.1.7 persistence plugin meeting a 0.1.5 Session died at boot
-          # with "format catalog v4 does not match Session v3" (2026-09-25,
-          # drift next). Termination keys on the resolved spec set stabilizing,
-          # and the UNION of every spec so far is always installed — a later
-          # `npm install --no-save <subset>` reifies the tree from package.json
-          # and would revert the unnamed ones back to the lockfile.
           ALLDEPS="@deepseek-ai/dsh@$HOST"
           for round in 1 2 3; do
             WANTLIST="$(node -e '
@@ -407,10 +224,6 @@ jobs:
                 const name = queue.shift();
                 let manifest;
                 try { manifest = JSON.parse(fs.readFileSync("node_modules/" + name + "/package.json", "utf8")); } catch { continue; }
-                // optionalDependencies are deliberately NOT closed: the native
-                // node-addon-system-* platform binaries are optional on purpose,
-                // and force-installing a foreign-platform one dies with
-                // EBADPLATFORM (2026-09-15, first rerun of this step).
                 for (const field of ["dependencies", "peerDependencies"]) {
                   const block = manifest[field] ?? {};
                   for (const dep of Object.keys(block)) {
@@ -427,11 +240,6 @@ jobs:
             while IFS= read -r entry; do
               [ -z "$entry" ] && continue
               dep="${entry%%|*}"; range="${entry#*|}"
-              # Channel tag first, but the REQUIRER's declared range wins when
-              # the channel pin does not satisfy it: cordis-* peers live on
-              # independent version lines whose next tag can trail the release
-              # app-boot needs (@deepseek-ai/cordis-plugin-group: next=1.0.1-rc.4
-              # vs required ^1.0.2, latest=1.0.2 — 2026-09-15).
               v="$(npm view "$dep@$WANT" version 2>/dev/null | tail -1 | awk '{print $NF}' | tr -d "'" | sed -E 's/.*@//' || true)"
               if [ -n "$range" ] && [ -n "$v" ]; then
                 sat="$(npm view "$dep@$range" version 2>/dev/null | tail -1 | awk '{print $NF}' | tr -d "'" | sed -E 's/.*@//' || true)"
@@ -439,8 +247,6 @@ jobs:
               fi
               if [ -z "$v" ]; then v="$(npm view "$dep" version 2>/dev/null | tail -1 | awk '{print $NF}' | tr -d "'" | sed -E 's/.*@//' || true)"; fi
               if [ -n "$v" ]; then
-                # Already-pinned specs are skipped; everything else — missing OR
-                # present at a stale version — gets an explicit pin this round.
                 case " $ALLDEPS " in *" $dep@$v "*) ;; *) NEW="$NEW $dep@$v";; esac
               else
                 UNRESOLVED="$UNRESOLVED $dep@$range"
@@ -452,24 +258,15 @@ jobs:
             fi
             if [ -z "$NEW" ]; then break; fi
             echo "boot closure (round $round):$NEW"
-            # Union install, same reason as the seam-family closure: an install
-            # naming only this round's deps would revert every earlier
-            # --no-save spec (the CLI itself included) back to the lockfile.
             ALLDEPS="$ALLDEPS$NEW"
             npm install --no-save --legacy-peer-deps $ALLDEPS 2>&1 | tail -10
           done
-          # Strict on EVERY channel: the plugin's channel is a set of exact Fetch
-          # routes below the supported `/api` seam, so a 404/405 here is a
-          # regression, not a tracked upstream break. (`--channel-warn`, the old
-          # escape hatch for the 0.1.5 `/dsw` break, is gone with UPSTREAM-3.)
           node scripts/boot-smoke.mjs --cli node_modules/@deepseek-ai/dsh/lib/bin.js
 
-  # One writer after ALL matrix jobs: failures in the four pinned lanes
-  # share a tracker, and only a complete green group closes its alert.
   drift-issues:
     name: Reconcile upstream drift issues
     needs: drift
-    if: always() && !cancelled()
+    if: always() && !cancelled() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 3 * * 1' || github.event.schedule == '0 3 * * 4')
     runs-on: ubuntu-latest
     permissions:
       contents: read

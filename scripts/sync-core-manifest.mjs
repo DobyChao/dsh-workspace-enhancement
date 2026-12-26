@@ -9,8 +9,7 @@
  *
  * TypeScript cannot read those JSON files at build time in this repo
  * (`rootDir: src`, no `resolveJsonModule`), so this script generates the
- * constant modules and `npm run check:static` fails when they are stale — the
- * same "generated file + staleness gate" shape `docs/status.md` already uses.
+ * constant modules and `npm run check:static` fails when they are stale.
  *
  * Usage: `npm run sync:core-manifest` rewrites the files, or
  *        `node scripts/sync-core-manifest.mjs --check` verifies them.
