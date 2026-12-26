@@ -91,6 +91,18 @@ test('passing only pinned-0.2.2-rc.1 never auto-closes legacy 4-family issue #11
   assert.deepEqual(f.calls, [])
 })
 
+test('passing stateless desktop-watch never auto-closes legacy 4-file desktop baseline issue #79', async () => {
+  const workflow = readFileSync(new URL('../.github/workflows/upstream.yml', import.meta.url), 'utf8')
+  const match = /Sync desktop invariant alert[\s\S]*?const title = '([^']+)'/.exec(workflow)
+  assert.ok(match !== null, 'desktop-watch alert title must exist in upstream.yml')
+  const desktopTitle = match[1]!
+  const legacyDesktopTitle = '[upstream watch] the desktop composition moved'
+  assert.notEqual(desktopTitle, legacyDesktopTitle)
+  const f = fake([{ number: 79, title: legacyDesktopTitle, user: bot }])
+  assert.equal(await syncAlert({ github: f.github, repo, title: desktopTitle, state: 'passed', report: 'holds' }), 'unchanged')
+  assert.deepEqual(f.calls, [])
+})
+
 test('old revision and feature branch must not mutate canonical trackers', async () => {
   const { github } = fake()
   const context = { payload: { repository: { default_branch: 'master' } }, repo, ref: 'refs/heads/master', sha: 'latest' }

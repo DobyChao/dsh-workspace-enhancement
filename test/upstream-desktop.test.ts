@@ -40,6 +40,18 @@ test('checkDesktopTemplate: rejects PROFILE_TEMPLATES.web appearing only in comm
   assert.match(renderReport(result), /COMPOSITION FORK/)
 })
 
+test('checkDesktopTemplate: rejects PROFILE_TEMPLATES.web appearing only in string literals', () => {
+  const source = [
+    'const note = "previously used PROFILE_TEMPLATES.web"',
+    "const doc = 'see PROFILE_TEMPLATES.web'",
+    'const tmpl = `migrated off PROFILE_TEMPLATES.web`',
+    'const bundles = PROFILE_TEMPLATES.desktop.bundles',
+  ].join('\n')
+  const result = checkDesktopTemplate(source)
+  assert.equal(result.ok, false)
+  assert.match(renderReport(result), /COMPOSITION FORK/)
+})
+
 test('stripJsComments: preserves URLs inside string literals while stripping comments', () => {
   const stripped = stripJsComments('const u = "https://example.com"; // drop me\nconst t = PROFILE_TEMPLATES.web')
   assert.ok(stripped.includes('https://example.com'))

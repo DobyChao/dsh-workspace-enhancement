@@ -10,10 +10,10 @@
  *      have entered `@deepseek-ai/dsh@latest` or `@deepseek-ai/dsh@next` default
  *      dependencies.
  */
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { runCapture } from './lib/run.mjs'
 
 const root = dirname(fileURLToPath(new URL('../package.json', import.meta.url)))
 
@@ -142,16 +142,33 @@ export function renderReport(result) {
   ].join('\n')
 }
 
+function npmRun(args) {
+  const fromEnv = process.env.npm_execpath
+  const bin = dirname(process.execPath)
+  const candidates = [
+    ...(fromEnv !== undefined && fromEnv !== '' ? [fromEnv] : []),
+    join(bin, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    join(bin, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ]
+  const cli = candidates.find(path => existsSync(path))
+  if (cli !== undefined) {
+    return runCapture(process.execPath, [cli, ...args], { cwd: root, timeoutMs: 120_000 })
+  }
+  if (process.platform !== 'win32') {
+    return runCapture('npm', args, { cwd: root, timeoutMs: 120_000 })
+  }
+  return {
+    status: null,
+    error: new Error('npm CLI not found (npm_execpath unset and npm-cli.js not beside node)'),
+    stdout: '',
+    stderr: '',
+  }
+}
+
 function npmViewJson(args) {
-  const execpath = process.env.npm_execpath
-  const npmCli = execpath !== undefined && execpath !== '' ? execpath : undefined
-  const run = npmCli !== undefined
-    ? spawnSync(process.execPath, [npmCli, 'view', ...args, '--json'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
-    : spawnSync(process.platform === 'win32' ? 'cmd.exe' : 'npm',
-        process.platform === 'win32' ? ['/d', '/s', '/c', 'npm', 'view', ...args, '--json'] : ['view', ...args, '--json'],
-        { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+  const run = npmRun(['view', ...args, '--json'])
   if (run.error !== undefined || run.status !== 0 || run.stdout.trim() === '') {
-    throw new Error(`npm view ${args.join(' ')} failed: ${run.error?.message ?? run.stderr.trim()}`)
+    throw new Error(`npm view ${args.join(' ')} failed: ${run.error?.message ?? (run.stderr.trim() || `exit ${run.status}`)}`)
   }
   const parsed = JSON.parse(run.stdout)
   // npm >= 12 may wrap single-package `npm view --json` output in a 1-element array.

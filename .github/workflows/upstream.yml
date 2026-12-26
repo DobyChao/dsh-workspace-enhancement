@@ -45,7 +45,7 @@ jobs:
         with:
           script: |
             const fs = require('fs')
-            const title = '[upstream watch] the desktop composition moved'
+            const title = '[upstream watch] desktop web-template invariant broke'
             const signal = process.env.SIGNAL
             const { syncAlert, isCurrentDefaultBranch } = await import(require("url").pathToFileURL(require("path").resolve("scripts/upstream-issue-sync.mjs")).href)
             if (!await isCurrentDefaultBranch(github, context)) return

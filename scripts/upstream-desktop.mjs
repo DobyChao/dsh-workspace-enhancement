@@ -20,12 +20,15 @@ export const WEB_TEMPLATE_INVARIANT = /\bPROFILE_TEMPLATES\s*\.\s*web\b/
 const RAW_URL = `https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/${DESKTOP_TEMPLATE_PATH}`
 
 /**
- * Strip `//` and block comments while keeping string/template literals intact,
- * so a commented-out `PROFILE_TEMPLATES.web` cannot mask a composition fork.
+ * Strip `//` and block comments, and optionally blank out string/template
+ * literal contents (preserving newlines), so neither commented-out code nor
+ * string constants containing `PROFILE_TEMPLATES.web` can mask a fork.
  * @param {string} source
+ * @param {{ stripStrings?: boolean }} [options]
  * @returns {string}
  */
-export function stripJsComments(source) {
+export function stripJsComments(source, options = {}) {
+  const stripStrings = options.stripStrings === true
   let out = ''
   let i = 0
   let state = 'code'
@@ -52,13 +55,20 @@ export function stripJsComments(source) {
       continue
     }
     // Inside string / template literal
-    out += c
     if (c === '\\' && next !== undefined) {
-      out += next
+      if (!stripStrings) out += c + next
+      else if (next === '\n') out += '\n'
       i += 2
       continue
     }
-    if (c === state) state = 'code'
+    if (c === state) {
+      state = 'code'
+      out += c
+      i += 1
+      continue
+    }
+    if (!stripStrings) out += c
+    else if (c === '\n') out += '\n'
     i += 1
   }
   return out
@@ -66,7 +76,7 @@ export function stripJsComments(source) {
 
 /** @param {string} source */
 export function checkDesktopTemplate(source) {
-  const code = stripJsComments(source)
+  const code = stripJsComments(source, { stripStrings: true })
   const ok = WEB_TEMPLATE_INVARIANT.test(code)
   return {
     ok,
