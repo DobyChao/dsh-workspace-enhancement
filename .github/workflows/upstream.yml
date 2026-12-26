@@ -1,15 +1,14 @@
 name: Upstream drift
 
 # Sentinel for "the host moved and nobody told us".
-# Probes three seam channels (next, alpha, pinned-0.2.2-rc.1) with typecheck,
-# unit tests, static gate, build, and real host boot smoke; plus a stateless
-# desktop template invariant check (`PROFILE_TEMPLATES.web`).
-# The floor family (0.1.7-rc.2) is already tested on every PR via ci.yml.
+# Probes our declared support window (`^0.2.2-rc.1 || ^0.3.0-rc.1`) plus `alpha`
+# on Node 24 (required by `@deepseek-ai/dsh >= 0.2.2`), plus two zero-baseline
+# stateless probes: desktop web-template invariant and host latest/SSH signals.
 on:
   schedule:
     - cron: '0 3 * * 1' # Monday 03:00 UTC — drift matrix
     - cron: '0 3 * * 4' # Thursday 03:00 UTC — mid-week drift check
-    - cron: '0 5 * * 1' # Monday 05:00 UTC — desktop template invariant
+    - cron: '0 5 * * 1' # Monday 05:00 UTC — stateless desktop & host signals
   workflow_dispatch:
 
 permissions:
@@ -22,7 +21,8 @@ concurrency:
 
 jobs:
   # UPSTREAM-11: private desktop packages never touch npm. Assert the single
-  # structural invariant (`PROFILE_TEMPLATES.web`) without any baseline file.
+  # structural invariant (`PROFILE_TEMPLATES.web` in non-comment code) without
+  # any baseline file.
   desktop-watch:
     name: desktop template invariant
     runs-on: ubuntu-latest
@@ -55,6 +55,40 @@ jobs:
               : `Desktop web-template invariant holds. Run: ${runUrl}`
             await syncAlert({ github, repo: context.repo, title, state: signal === 'failed' ? 'failed' : signal === 'passed' ? 'passed' : 'unverified', report: body })
 
+  # INFRA-28: zero-baseline host signals (dsh@latest inside declared peers +
+  # official SSH four-pack absent from default host composition).
+  signals-watch:
+    name: host latest and SSH signals
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 5 * * 1'
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check stateless upstream host signals
+        id: signals
+        run: node scripts/upstream-signals.mjs
+
+      - name: Sync upstream host signal alert
+        if: steps.signals.outcome == 'success'
+        uses: actions/github-script@v7
+        env:
+          SIGNAL: ${{ steps.signals.outputs.signal }}
+        with:
+          script: |
+            const fs = require('fs')
+            const title = '[upstream watch] host latest or default SSH composition requires attention'
+            const signal = process.env.SIGNAL
+            const { syncAlert, isCurrentDefaultBranch } = await import(require("url").pathToFileURL(require("path").resolve("scripts/upstream-issue-sync.mjs")).href)
+            if (!await isCurrentDefaultBranch(github, context)) return
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            const body = signal === 'failed'
+              ? `${fs.readFileSync('.tmp/upstream-signals-report.md', 'utf8')}\n\nRun: ${runUrl}`
+              : `Host latest is within declared peers and default host has no official SSH packages. Run: ${runUrl}`
+            await syncAlert({ github, repo: context.repo, title, state: signal === 'failed' ? 'failed' : signal === 'passed' ? 'passed' : 'unverified', report: body })
+
   drift:
     name: drift (${{ matrix.channel }})
     runs-on: ubuntu-latest
@@ -77,7 +111,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          # Real host `@deepseek-ai/dsh` 0.2.2+ requires Node 24 (`^24.22.3` on 0.3.0-rc.4+).
+          node-version: '24'
           cache: npm
 
       - name: Install (pinned family)

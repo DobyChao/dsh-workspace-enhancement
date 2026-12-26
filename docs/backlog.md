@@ -19,12 +19,13 @@
 | ID | 标题 | 状态 | 优先级 | 备注 |
 |---|---|---|---|---|
 | REQ-I31 | 实验性切机器工具 | doing | P2 | 2026-10-27 已合入（PR #86）。待 owner a/b 复测 + UAT 步骤 5–15。见 [笔记](./notes/REQ-I31-switch-machine.md) |
-| INFRA-28 | INFRA 工程与 AGENTS.md 瘦身 | doing | P2 | 分支 `chore/INFRA-28-slim-infra-and-agents`：删废弃脚本/基线/e2e/queue/status，精简 AGENTS.md 至 ~50 行，收窄 drift 矩阵与桌面哨兵 |
+| INFRA-28 | INFRA 工程与 AGENTS.md 瘦身 | doing | P2 | 分支 `chore/INFRA-28-slim-infra-and-agents`：清理废弃脚本/基线/e2e，收窄支持窗口至 0.2.2+0.3.0，补齐无状态探针、Node 24 宿主作业与精简 AGENTS.md |
 
 ## 2. 已排期（todo，按优先级）
 
 | ID | 标题 | 状态 | 优先级 | 提出 | 备注 |
 |---|---|---|---|---|---|
+| UPSTREAM-16 | 核对 0.3.0-rc.4 `bwrapProfileArgs` 迁移至 `dsh-util-bwrap` | todo | P2 | 2026-12-26 | `dsh-sandbox-local@0.3.0-rc.4` 将 `bwrapProfileArgs` 迁入 `dsh-util-bwrap` 且写分支改遍历 `workspaceWritableRoots`；需核对 `src/remote-sandbox.ts` 行为并更新 `test/remote-sandbox-drift.test.ts` |
 | REQ-I33 | 斜杠指令新增工作区 | todo | P2 | 2026-11-13 | 2026-11-13 用户提，同日从 0.2.10 撤回：指令形态未定。目标仍是用斜杠指令新增工作区。 |
 | REQ-A7 | 包改名为远程工作区类名称 | todo | P2 | 2026-10-08 | 候选 `dsh-remote-workspace`，旧包 `npm deprecate` 指向新包；`sw_` / `dsw` 不动。UPSTREAM-6 已拍 A′。见 [ADR-0029](./decisions/ADR-0029-positioning-review.md) §4.1 |
 | REQ-A4 | 端口转发（local/reverse + autoStart） | todo | P3 | 2026-09-08 | 移植 dsh-remote forwards。延后见 `ADR-0005`。2026-09-22 从 P2 降到 P3 |

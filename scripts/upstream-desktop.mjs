@@ -6,7 +6,7 @@
  * see them. Instead of maintaining a sha256 baseline file, this probe checks the
  * single structural invariant that our zero-code desktop compatibility relies on:
  * `apps/desktop/src/project-manager.ts` on `deepseek-ai/deepseek-harness` still
- * initializes the desktop profile from `PROFILE_TEMPLATES.web`.
+ * references `PROFILE_TEMPLATES.web` in executable code (comments stripped).
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -15,17 +15,63 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = dirname(fileURLToPath(new URL('../package.json', import.meta.url)))
 
 export const DESKTOP_TEMPLATE_PATH = 'apps/desktop/src/project-manager.ts'
-export const WEB_TEMPLATE_INVARIANT = /PROFILE_TEMPLATES\.web/
+export const WEB_TEMPLATE_INVARIANT = /\bPROFILE_TEMPLATES\s*\.\s*web\b/
 
 const RAW_URL = `https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/${DESKTOP_TEMPLATE_PATH}`
 
+/**
+ * Strip `//` and block comments while keeping string/template literals intact,
+ * so a commented-out `PROFILE_TEMPLATES.web` cannot mask a composition fork.
+ * @param {string} source
+ * @returns {string}
+ */
+export function stripJsComments(source) {
+  let out = ''
+  let i = 0
+  let state = 'code'
+  while (i < source.length) {
+    const c = source[i]
+    const next = source[i + 1]
+    if (state === 'code') {
+      if (c === '/' && next === '/') { state = 'line'; i += 2; continue }
+      if (c === '/' && next === '*') { state = 'block'; i += 2; continue }
+      if (c === '"' || c === "'" || c === '`') { state = c; out += c; i += 1; continue }
+      out += c
+      i += 1
+      continue
+    }
+    if (state === 'line') {
+      if (c === '\n') { state = 'code'; out += c }
+      i += 1
+      continue
+    }
+    if (state === 'block') {
+      if (c === '*' && next === '/') { state = 'code'; i += 2; continue }
+      if (c === '\n') out += c
+      i += 1
+      continue
+    }
+    // Inside string / template literal
+    out += c
+    if (c === '\\' && next !== undefined) {
+      out += next
+      i += 2
+      continue
+    }
+    if (c === state) state = 'code'
+    i += 1
+  }
+  return out
+}
+
 /** @param {string} source */
 export function checkDesktopTemplate(source) {
-  const ok = WEB_TEMPLATE_INVARIANT.test(source)
+  const code = stripJsComments(source)
+  const ok = WEB_TEMPLATE_INVARIANT.test(code)
   return {
     ok,
     path: DESKTOP_TEMPLATE_PATH,
-    reason: ok ? '' : `\`${DESKTOP_TEMPLATE_PATH}\` no longer references \`PROFILE_TEMPLATES.web\``,
+    reason: ok ? '' : `\`${DESKTOP_TEMPLATE_PATH}\` no longer references \`PROFILE_TEMPLATES.web\` in executable code`,
   }
 }
 

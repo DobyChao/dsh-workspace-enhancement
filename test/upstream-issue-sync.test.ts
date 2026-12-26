@@ -81,6 +81,16 @@ test('no evidence causes zero writes; complete recovery closes only bot tracker'
   await syncAlert({ github: human.github, repo, title, state: 'passed', report: 'all green' })
   assert.deepEqual(human.calls, [])
 })
+test('passing only pinned-0.2.2-rc.1 never auto-closes legacy 4-family issue #115', async () => {
+  const legacyTitle = '[upstream drift] pinned legacy host families'
+  assert.notEqual(driftGroups[2]!.title, legacyTitle)
+  const f = fake([{ number: 115, title: legacyTitle, user: bot }])
+  const group = classifyDrift(channels.map((c: string) => job(c)))[2]!
+  assert.equal(group.state, 'passed')
+  assert.equal(await syncAlert({ github: f.github, repo, title: group.title, state: group.state, report: 'green' }), 'unchanged')
+  assert.deepEqual(f.calls, [])
+})
+
 test('old revision and feature branch must not mutate canonical trackers', async () => {
   const { github } = fake()
   const context = { payload: { repository: { default_branch: 'master' } }, repo, ref: 'refs/heads/master', sha: 'latest' }

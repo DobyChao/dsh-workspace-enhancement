@@ -117,7 +117,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          # Real host `@deepseek-ai/dsh@0.3.0-rc.*` requires Node ^24.22.3.
+          node-version: '24'
           cache: npm
 
       - name: Run the L1 process-level cases (M3–M5)

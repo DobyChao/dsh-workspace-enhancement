@@ -9,7 +9,7 @@
 
 | 插件版本 | 宿主 `@deepseek-ai/dsh` | 状态 | 说明 |
 |---|---|---|---|---|
-| 0.3.1（本版，待发布） | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1`（**联合五家族**，与 0.3.0 相同） | 支持 | 插件 `0.3.1`，远程组件仍 `0.2.9`（无 Go 改动，不改版本门、不改 compatHashes，同线不重部署）。peer 不改。收录 [#117](https://github.com/DobyChao/dsh-workspace-enhancement/pull/117) `REQ-I20`、[#118](https://github.com/DobyChao/dsh-workspace-enhancement/pull/118) `UX-21`、[#119](https://github.com/DobyChao/dsh-workspace-enhancement/pull/119) `REQ-I32`、[#120](https://github.com/DobyChao/dsh-workspace-enhancement/pull/120) `BUG-33`。npm 发布要等本 PR 合并后所有者 Approve |
+| 0.3.1（本版，待发布） | `^0.2.2-rc.1 || ^0.3.0-rc.1`（**联合双家族**；`0.1.7`–`0.2.1` 随 `INFRA-28` 退场） | 支持 | 插件 `0.3.1`，远程组件仍 `0.2.9`（无 Go 改动，不改版本门、不改 compatHashes，同线不重部署）。`INFRA-28` 将支持窗口收窄为 `^0.2.2-rc.1 || ^0.3.0-rc.1`（dev 对齐 `^0.3.0-rc.1`），`0.1.7`–`0.2.1` 老宿主可继续使用已发布的 `0.3.0`。收录 [#117](https://github.com/DobyChao/dsh-workspace-enhancement/pull/117) `REQ-I20`、[#118](https://github.com/DobyChao/dsh-workspace-enhancement/pull/118) `UX-21`、[#119](https://github.com/DobyChao/dsh-workspace-enhancement/pull/119) `REQ-I32`、[#120](https://github.com/DobyChao/dsh-workspace-enhancement/pull/120) `BUG-33` |
 | 0.3.0 | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1`（**联合五家族**） | 支持 | npm `0.3.0`（2026-12-14，[v0.3.0](https://github.com/DobyChao/dsh-workspace-enhancement/releases/tag/v0.3.0)）；tag 打在 2026-12-14。插件 `0.3.0`，远程组件仍 `0.2.9`（无 Go 改动，不改版本门、不改 compatHashes，同线不重部署）。13 个 seam peer 追加 `^0.3.0-rc.1`（不删旧范围；devDependencies 仍是 `^0.1.7-rc.2`）。`^0.3.0-rc.1` 覆盖同 tuple 的更晚预发布，不含 `0.3.0-alpha.*`。收录 [#113](https://github.com/DobyChao/dsh-workspace-enhancement/pull/113) `UPSTREAM-15`（`writeBytes`：混合门面、SFTP 引擎和远程组件写路径）。`next` 装 `0.3.0-rc.*`；离开 0.2.2 后补 `pinned-0.2.2-rc.1`。 |
 | 0.2.11 | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1`（**联合四家族**，与 0.2.10 相同） | 支持 | npm `0.2.11`（2026-12-05，[v0.2.11](https://github.com/DobyChao/dsh-workspace-enhancement/releases/tag/v0.2.11)）；tag 打在 2026-12-02。插件 `0.2.11`，远程组件仍 `0.2.9`（无 Go 改动，同线不重部署）。peer 不改。收录 [#107](https://github.com/DobyChao/dsh-workspace-enhancement/pull/107) `BUG-32`（目录选择器滚轮留在列表内）、[#101](https://github.com/DobyChao/dsh-workspace-enhancement/pull/101) `BUG-31`（可恢复围栏失败同会话重开一次 serve，Fixes #68）、[#102](https://github.com/DobyChao/dsh-workspace-enhancement/pull/102) `FIX-8` / `INFRA-12` / `UX-18`、[#106](https://github.com/DobyChao/dsh-workspace-enhancement/pull/106) `UX-20`（注册表级 `ssh://` 文件路由）。 |
 | 0.2.10 | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1`（**联合四家族**，与 0.2.9 相同） | 支持 | npm `0.2.10`（2026-11-13，[v0.2.10](https://github.com/DobyChao/dsh-workspace-enhancement/releases/tag/v0.2.10)）。插件 `0.2.10`，远程组件仍 `0.2.9`（无 Go 改动，同线不重部署）。peer 不改。收录 [#99](https://github.com/DobyChao/dsh-workspace-enhancement/pull/99) `BUG-30`（标题栏弹层 portal 到 `document.body`）与 `INFRA-25`（矩阵 U1；首轮实机没有完成记录）。`REQ-I33` 本版不带。 |
@@ -69,9 +69,9 @@
 
 | 层 | 机制 | 位置 | 触发 |
 |---|---|---|---|
-| L1 静态 | 所有 peer 必须声明**同一个**范围（可以是 `||` 联合）；dev 必须是该范围里的一个备选；peer 范围必须带 `-rc.`；宿主包不得进 `dependencies` | `scripts/check.mjs` #6 | 每次 `npm run check` |
+| L1 静态 | 所有 peer 必须声明**同一个**范围（当前 `^0.2.2-rc.1 || ^0.3.0-rc.1`）；dev 必须是该范围里的一个备选；peer 范围必须带 `-rc.`；宿主包不得进 `dependencies`；每个已声明家族在 `upstream.yml` 的真实 YAML 矩阵里都必须有对应通道（`next` 或显式 `family:`） | `scripts/check.mjs` #6 | 每次 `npm run check` |
 | L2 升级 | Renovate 把 `@deepseek-ai/*` 分组为一个 PR（peer 与 dev 同步升级），禁止自动合并 | `renovate.json` | 每周 |
-| L3 哨兵 | 三条 drift 通道（`next` / `alpha` / `pinned-0.2.2-rc.1`，其中底线 `0.1.7-rc.2` 由每次 PR 的 `ci.yml` 覆盖），重装后跑 typecheck + 全量单测 + 静态门 + boot 冒烟，自动汇总并关闭恢复的 issue；**desktop watch**（`UPSTREAM-11`）每周一无状态断言 `project-manager.ts` 仍含 `PROFILE_TEMPLATES.web` | `.github/workflows/upstream.yml` + `scripts/upstream-desktop.mjs` | 每周一 + 每周四 + 手动 |
+| L3 哨兵 | 三条 drift 通道（`next` / `alpha` / `pinned-0.2.2-rc.1`，均在 Node 24 上跑真宿主 boot + `client.js` 引用断言），自动汇总并关闭恢复的 issue（使用独立标题，不误关旧 4 家族告警 #115）；两条零 baseline 无状态轻探：`scripts/upstream-signals.mjs`（校验 `dsh@latest` 仍在 peer 范围内 + 官方 SSH 四包未入默认组合）与 `scripts/upstream-desktop.mjs`（剥注释校验 `project-manager.ts` 仍用 `PROFILE_TEMPLATES.web`） | `.github/workflows/upstream.yml` + `scripts/upstream-signals.mjs` + `scripts/upstream-desktop.mjs` | 每周一 + 每周四 + 手动 |
 | L4 运行时 | 能力探测而非版本假设：可选服务 `ctx.get()` 判空、特性探测、双键回退、首用 fail-loud | `src/**`（见下） | 运行期 |
 
 L3 的判读：它红不代表要立刻改代码，而是**代表"上游已经变了，你需要看一眼"**——
@@ -86,16 +86,13 @@ npm 上 `@deepseek-ai/dsh` 家族有三个通道：`latest` → `next`（rc）�
 
 | 通道 | 解析目标 | 含义 |
 |---|---|---|
-| `next` | 当前 rc 家族（`0.3.0-rc.*`） | 已声明主 rc 探针。红了 = 线上支持线坏了 |
-| `alpha` | 下一代 alpha | 提前预警，不是合并阻断 |
-| `pinned-0.2.2-rc.1` | `0.2.2-rc.1` | 前代稳定线精确回归通道（底线 `0.1.7-rc.2` 已由每 PR 的 `ci.yml` 持续覆盖） |
+| `next` | 当前 rc 家族（`0.3.0-rc.*`） | 已声明主 rc 探针（Node 24 真宿主 boot）。红了 = 线上支持线坏了 |
+| `alpha` | 下一代 alpha（`0.4.0-alpha.*`） | 提前预警，不是合并阻断 |
+| `pinned-0.2.2-rc.1` | `0.2.2-rc.1` | 上一代稳定线精确回归通道（Node 24 真宿主 boot）；使用独立告警标题，避免误关旧 4 家族告警 #115 |
 
-> **`legacy`（0.1.2-rc.1）通道已于 2026-09-11 删除**（`UPSTREAM-4`）：所有者拍板 3080 不再安装本插件、
-> 后续不考虑 0.1.2 兼容，peer 范围随之收窄为单家族，再留一条 legacy 通道就是**验证一个我们不支持的家族**。
+> **`0.1.7` / `0.2.0` / `0.2.1` 通道已于 2026-12-26 随 `INFRA-28` 退场**：支持窗口收窄为 `^0.2.2-rc.1 || ^0.3.0-rc.1`，旧 4 家族告警 #115、旧 baseline 告警 #64 / #66 由所有者在合入后关闭留痕。
 >
-> **seam 包自身的 `latest` 不作数**（2026-09-28 实测卡在 `0.0.1-rc.1`；2026-10-19 仍是）：家族信号以宿主包
-> `@deepseek-ai/dsh` 的 dist-tag 为准。闸门 #6 在联合范围上**会触发**：每个 `||` 备选的家族名必须出现在
-> `upstream.yml`，并且该家族要有一条真正会安装它的 drift 通道（`next` 装当前 rc，离开的家族改精确版本）。
+> **seam 包自身的 `latest` 不作数**：家族信号以宿主包 `@deepseek-ai/dsh` 的 dist-tag 为准。闸门 #6 解析 `upstream.yml` 的实际 YAML 矩阵行（非注释字符串匹配），保证每个已声明家族都有真实通道。
 
 **每通道都跑 boot 冒烟**（`UPSTREAM-3` ③）：原先哨兵只跑 typecheck + 单测 + 静态闸门，
 `0.1.5-rc.1`/`rc.2` 上**插件启动即崩**却全绿（F1）——「能编译」被当成了「能运行」。
@@ -189,7 +186,7 @@ alpha 已经出现我们**从未依赖过的新包**：`@deepseek-ai/dsh-brand`�
    `setWindow(rows, cols)` 顺序相反、`terminalEnvironment` 必须报远端事实等）。
 3. **契约引用一律「包 + 版本 + 符号」**（§5.3）：上游 `dsh-subprocess-ssh` 的类与我方
    `SshSubprocessRuntime` **重名**，只写类名必然读错。
-4. **新包巡检（按需手工核查）**：旧的 baseline-diff 型 `scope-watch` / `tag-watch` 已于 2026-12-25 随 `INFRA-28` 退役（长期未认领导致噪声）。需要确认上游宿主组成或 SSH 四包动态时，直接按 `ADR-0026` §6 用 `npm view` 核查。
+4. **新包巡检（无状态轻探）**：旧的 baseline-diff 型 `scope-watch`（#66）与 `tag-watch`（#64）已于 2026-12-26 随 `INFRA-28` 替换为零 baseline 的 `scripts/upstream-signals.mjs`（每周检查 `dsh@latest` 是否仍在 `peerDependencies` 范围内，以及官方 SSH 四包是否进入 `dsh@latest`/`@next` 默认依赖）。手工深查仍可按 `ADR-0026` §6 用 `npm view`。
 
 ## 7. 桌面版（Electron 壳，`UPSTREAM-11`）
 

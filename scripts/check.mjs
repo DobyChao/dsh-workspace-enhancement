@@ -251,6 +251,34 @@ const nonRcPeers = Object.entries(peer)
   .map(([name, range]) => `${name}@${range}`)
 check('peer ranges use the rc channel', nonRcPeers.length === 0, nonRcPeers.join(', '))
 
+// Verify every declared peer family is probed by an actual YAML matrix entry in
+// `.github/workflows/upstream.yml` (not a comment substring match): the highest
+// declared family rides the moving `next` lane; every older declared family must
+// appear as an explicit `family: <ver>` matrix entry.
+if (peerFamilies.length > 0) {
+  try {
+    const workflow = read('.github/workflows/upstream.yml')
+    const activeLines = workflow.split(/\r?\n/).filter(line => !/^\s*#/.test(line))
+    const hasNext = activeLines.some(line => /^\s+tag:\s*next\s*$/.test(line))
+    const pinnedFamilies = new Set(
+      activeLines
+        .map(line => /^\s+family:\s*['"]?([0-9]+\.[0-9]+\.[0-9]+(?:-[^\s'"]+)?)['"]?\s*$/.exec(line)?.[1])
+        .filter(Boolean),
+    )
+    const newestFamily = peerFamilies[peerFamilies.length - 1]
+    const missing = peerFamilies.filter(family => {
+      if (family === newestFamily && hasNext) return false
+      return !pinnedFamilies.has(family)
+    })
+    check('every declared peer family has a drift matrix lane in upstream.yml', missing.length === 0,
+      missing.length === 0
+        ? `${peerFamilies.length} families: ${peerFamilies.join(' | ')}`
+        : `missing active matrix lane for: ${missing.join(', ')}`)
+  } catch (error) {
+    check('upstream.yml readable for the family probe check', false, String(error.message || error))
+  }
+}
+
 // ---- 7. CHANGELOG covers the current version -------------------------------
 try {
   const changelog = read('CHANGELOG.md')

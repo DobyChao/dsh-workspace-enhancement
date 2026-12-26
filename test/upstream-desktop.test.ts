@@ -10,9 +10,10 @@ import {
   WEB_TEMPLATE_INVARIANT,
   checkDesktopTemplate,
   renderReport,
+  stripJsComments,
 } from '../scripts/upstream-desktop.mjs'
 
-test('checkDesktopTemplate: passes silently when PROFILE_TEMPLATES.web is present', () => {
+test('checkDesktopTemplate: passes silently when PROFILE_TEMPLATES.web is used in code', () => {
   const result = checkDesktopTemplate('const bundles = PROFILE_TEMPLATES.web.bundles')
   assert.equal(result.ok, true)
   assert.equal(result.path, DESKTOP_TEMPLATE_PATH)
@@ -28,7 +29,20 @@ test('checkDesktopTemplate: flags a composition fork when PROFILE_TEMPLATES.web 
   assert.ok(report.includes(DESKTOP_TEMPLATE_PATH))
 })
 
-test('WEB_TEMPLATE_INVARIANT: matches the web template identifier', () => {
-  assert.ok(WEB_TEMPLATE_INVARIANT.test('initProfile(PROFILE_TEMPLATES.web)'))
-  assert.ok(!WEB_TEMPLATE_INVARIANT.test('initProfile(PROFILE_TEMPLATES.desktop)'))
+test('checkDesktopTemplate: rejects PROFILE_TEMPLATES.web appearing only in comments', () => {
+  const source = [
+    '// Previously initialized from PROFILE_TEMPLATES.web',
+    '/* legacy: PROFILE_TEMPLATES.web */',
+    'const bundles = PROFILE_TEMPLATES.desktop.bundles',
+  ].join('\n')
+  const result = checkDesktopTemplate(source)
+  assert.equal(result.ok, false)
+  assert.match(renderReport(result), /COMPOSITION FORK/)
+})
+
+test('stripJsComments: preserves URLs inside string literals while stripping comments', () => {
+  const stripped = stripJsComments('const u = "https://example.com"; // drop me\nconst t = PROFILE_TEMPLATES.web')
+  assert.ok(stripped.includes('https://example.com'))
+  assert.ok(!stripped.includes('drop me'))
+  assert.ok(WEB_TEMPLATE_INVARIANT.test(stripped))
 })
