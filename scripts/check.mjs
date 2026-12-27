@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { runCapture } from './lib/run.mjs'
 import { auditBacklog } from './lib/backlog.mjs'
+import { auditDeclaredPeerCoverage } from './lib/peer-matrix.mjs'
 import { eachDistCoreSha, readArtifactMeta } from './core-artifact.mjs'
 
 const ROOT = dirname(fileURLToPath(new URL('.', import.meta.url)))
@@ -251,29 +252,20 @@ const nonRcPeers = Object.entries(peer)
   .map(([name, range]) => `${name}@${range}`)
 check('peer ranges use the rc channel', nonRcPeers.length === 0, nonRcPeers.join(', '))
 
-// Verify every declared peer family is probed by an actual YAML matrix entry in
-// `.github/workflows/upstream.yml` (not a comment substring match): the highest
-// declared family rides the moving `next` lane; every older declared family must
-// appear as an explicit `family: <ver>` matrix entry.
+// Verify every declared peer family alternative is covered by an explicit
+// pinned `family: <ver>` matrix entry in `.github/workflows/upstream.yml`
+// (not a comment substring match). Moving channels (`next` / `alpha`) are
+// forward drift probes and never substitute for a pinned lane on any declared
+// support family.
 if (peerFamilies.length > 0) {
   try {
     const workflow = read('.github/workflows/upstream.yml')
-    const activeLines = workflow.split(/\r?\n/).filter(line => !/^\s*#/.test(line))
-    const hasNext = activeLines.some(line => /^\s+tag:\s*next\s*$/.test(line))
-    const pinnedFamilies = new Set(
-      activeLines
-        .map(line => /^\s+family:\s*['"]?([0-9]+\.[0-9]+\.[0-9]+(?:-[^\s'"]+)?)['"]?\s*$/.exec(line)?.[1])
-        .filter(Boolean),
-    )
-    const newestFamily = peerFamilies[peerFamilies.length - 1]
-    const missing = peerFamilies.filter(family => {
-      if (family === newestFamily && hasNext) return false
-      return !pinnedFamilies.has(family)
-    })
-    check('every declared peer family has a drift matrix lane in upstream.yml', missing.length === 0,
-      missing.length === 0
-        ? `${peerFamilies.length} families: ${peerFamilies.join(' | ')}`
-        : `missing active matrix lane for: ${missing.join(', ')}`)
+    const rawPeerRange = String(Object.entries(peer).find(([name]) => isHostFamily(name))?.[1] ?? '')
+    const coverage = auditDeclaredPeerCoverage(rawPeerRange, workflow)
+    check('every declared peer family has a pinned drift matrix lane in upstream.yml', coverage.ok,
+      coverage.ok
+        ? `${coverage.alternatives.length} families (${coverage.alternatives.join(' | ')}) covered by pinned: ${coverage.pinned.join(', ')}`
+        : `missing pinned matrix lane for: ${coverage.missing.join(', ')} (pinned: ${coverage.pinned.join(', ') || 'none'})`)
   } catch (error) {
     check('upstream.yml readable for the family probe check', false, String(error.message || error))
   }

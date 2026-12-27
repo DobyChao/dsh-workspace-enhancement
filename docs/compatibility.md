@@ -70,30 +70,29 @@
 
 | 层 | 机制 | 位置 | 触发 |
 |---|---|---|---|
-| L1 静态 | 所有 peer 必须声明**同一个**范围（当前 `^0.2.2-rc.1 || ^0.3.0-rc.1`）；dev 必须是该范围里的一个备选；peer 范围必须带 `-rc.`；宿主包不得进 `dependencies`；每个已声明家族在 `upstream.yml` 的真实 YAML 矩阵里都必须有对应通道（`next` 或显式 `family:`） | `scripts/check.mjs` #6 | 每次 `npm run check` |
+| L1 静态 | 所有 peer 必须声明**同一个**范围（当前 `^0.2.2-rc.1 || ^0.3.0-rc.1`）；dev 必须是该范围里的一个备选；peer 范围必须带 `-rc.`；宿主包不得进 `dependencies`；每个已声明家族在 `upstream.yml` 的 `drift` YAML 矩阵里都必须有显式固定 `family:` 验证行（`next` / `alpha` 仅作前瞻探针，不替代已声明家族的固定回归覆盖） | `scripts/check.mjs` #6 | 每次 `npm run check` |
 | L2 升级 | Renovate 把 `@deepseek-ai/*` 分组为一个 PR（peer 与 dev 同步升级），禁止自动合并 | `renovate.json` | 每周 |
-| L3 哨兵 | 三条 drift 通道（`next` / `alpha` / `pinned-0.2.2-rc.1`，均在 Node 24 上跑真宿主 boot + `client.js` 引用断言），自动汇总并关闭恢复的 issue（使用独立标题，不误关旧 4 家族告警 #115）；两条零 baseline 无状态轻探：`scripts/upstream-signals.mjs`（校验 `dsh@latest` 仍在 peer 范围内 + 官方 SSH 四包未入默认组合）与 `scripts/upstream-desktop.mjs`（剥注释与字符串字面量后校验 `project-manager.ts` 仍用 `PROFILE_TEMPLATES.web`，使用独立告警标题，不误关旧 4 文件基线告警 #79） | `.github/workflows/upstream.yml` + `scripts/upstream-signals.mjs` + `scripts/upstream-desktop.mjs` | 每周一 + 每周四 + 手动 |
+| L3 哨兵 | 四条 drift 通道（`pinned-0.3.0-rc.5` / `pinned-0.2.2-rc.1` 两条固定回归通道 + `next` / `alpha` 两条前瞻漂移探针，均在 Node 24 上跑真宿主 boot + `client.js` 引用 + `/api/dsw/connections.list` 强断言），自动汇总并关闭恢复的 issue（使用独立标题，不误关旧 4 家族告警 #115）；两条零 baseline 无状态轻探：`scripts/upstream-signals.mjs`（校验 `dsh@latest` 仍在 peer 范围内 + 官方 SSH 四包未入默认组合）与 `scripts/upstream-desktop.mjs`（剥注释与字符串字面量后校验 `project-manager.ts` 仍用 `PROFILE_TEMPLATES.web`，使用独立告警标题，不误关旧 4 文件基线告警 #79） | `.github/workflows/upstream.yml` + `scripts/upstream-signals.mjs` + `scripts/upstream-desktop.mjs` | 每周一 + 每周四 + 手动 |
 | L4 运行时 | 能力探测而非版本假设：可选服务 `ctx.get()` 判空、特性探测、双键回退、首用 fail-loud | `src/**`（见下） | 运行期 |
 
 L3 的判读：它红不代表要立刻改代码，而是**代表"上游已经变了，你需要看一眼"**——
 这正是"上游非兼容修改识别"想要的信号。
 
-### 3.1 三通道哨兵：为什么要盯 alpha，也要盯线上家族
+### 3.1 四通道哨兵：为什么要盯前瞻通道，也要固定回归每个已声明家族
 
-npm 上 `@deepseek-ai/dsh` 家族有三个通道：`latest` → `next`（rc）→ `alpha`（下一代）。
-**破坏性接缝变更最先落在 alpha**，其内容迟早被提升为 rc；等它变成 rc 再动，就只剩救火窗口。
-2026-09-10 当天就演示了这条链路有多快：alpha 的 `readByteRange` 上午还是"预警"，
-下午 `0.1.5-rc.1` 发布、**宿主包的 `latest` 直接指向它**。哨兵探移动通道，再加已声明家族的精确版本通道：
+npm 上 `@deepseek-ai/dsh` 家族有三个移动通道：`latest` → `next`（rc）→ `alpha`（下一代）。
+**破坏性接缝变更最先落在 alpha**，其内容迟早被提升为 rc；而 `next` 一旦切到下一代（例如 2026-12-27 `next` 已切到 `0.4.0-rc.1`，`latest` 停在 `0.3.0-rc.5`），仅靠 `next` 就会让已声明支持的主力家族失去回归覆盖。因此哨兵对每个已声明支持家族保留固定精确通道，同时用 `next` / `alpha` 做前瞻漂移探针：
 
 | 通道 | 解析目标 | 含义 |
 |---|---|---|
-| `next` | 当前 rc 家族（`0.3.0-rc.*`） | 已声明主 rc 探针（Node 24 真宿主 boot）。红了 = 线上支持线坏了 |
+| `pinned-0.3.0-rc.5` | `0.3.0-rc.5` | 当前主力支持家族（`0.3.0`）精确回归通道（Node 24 真宿主 boot + `client.js` + `/api/dsw/connections.list`） |
+| `pinned-0.2.2-rc.1` | `0.2.2-rc.1` | 上一代支持家族（`0.2.2`）精确回归通道（Node 24 真宿主 boot）；与 `pinned-0.3.0-rc.5` 共用独立告警标题，避免误关旧 4 家族告警 #115 |
+| `next` | 当前移动 rc（`0.4.0-rc.*`） | 前瞻 rc 漂移探针，不替代已声明家族的固定回归通道 |
 | `alpha` | 下一代 alpha（`0.4.0-alpha.*`） | 提前预警，不是合并阻断 |
-| `pinned-0.2.2-rc.1` | `0.2.2-rc.1` | 上一代稳定线精确回归通道（Node 24 真宿主 boot）；使用独立告警标题，避免误关旧 4 家族告警 #115 |
 
 > **`0.1.7` / `0.2.0` / `0.2.1` 通道已于 2026-12-26 随 `INFRA-28` 退场**：支持窗口将在下一版收窄为 `^0.2.2-rc.1 || ^0.3.0-rc.1`（已发布的 `0.3.1` 仍保持五家族），旧 4 家族告警 #115、旧 baseline 告警 #64 / #66 及旧 4 文件桌面基线告警 #79 由所有者在合入后关闭留痕。
 >
-> **seam 包自身的 `latest` 不作数**：家族信号以宿主包 `@deepseek-ai/dsh` 的 dist-tag 为准。闸门 #6 解析 `upstream.yml` 的实际 YAML 矩阵行（非注释字符串匹配），保证每个已声明家族都有真实通道。
+> **seam 包自身的 `latest` 不作数**：家族信号以宿主包 `@deepseek-ai/dsh` 的 dist-tag 为准。闸门 #6 解析 `upstream.yml` 的 `drift` 实际 YAML 矩阵行（非注释字符串匹配），强制要求每个已声明支持家族都具备显式固定 `family:` 验证行。
 
 **每通道都跑 boot 冒烟**（`UPSTREAM-3` ③）：原先哨兵只跑 typecheck + 单测 + 静态闸门，
 `0.1.5-rc.1`/`rc.2` 上**插件启动即崩**却全绿（F1）——「能编译」被当成了「能运行」。

@@ -1,7 +1,8 @@
 name: Upstream drift
 
 # Sentinel for "the host moved and nobody told us".
-# Probes our declared support window (`^0.2.2-rc.1 || ^0.3.0-rc.1`) plus `alpha`
+# Runs pinned regression lanes for every declared support family
+# (`^0.2.2-rc.1 || ^0.3.0-rc.1`) plus forward drift probes (`next`, `alpha`)
 # on Node 24 (required by `@deepseek-ai/dsh >= 0.2.2`), plus two zero-baseline
 # stateless probes: desktop web-template invariant and host latest/SSH signals.
 on:
@@ -103,6 +104,9 @@ jobs:
           - channel: alpha
             tag: alpha
             family: ''
+          - channel: pinned-0.3.0-rc.5
+            tag: ''
+            family: 0.3.0-rc.5
           - channel: pinned-0.2.2-rc.1
             tag: ''
             family: 0.2.2-rc.1

@@ -127,4 +127,4 @@ jobs 只在真实工具调用时走到）。补一层**实机**验证，case 清
 | L2 实机全量 | 矩阵 §4（L1×双 lab + 12 条） | 同上 | 发版前 |
 
 两个 lab：win32（`scripts/dev-lab.ps1`，50599）与 **WSL Linux 宿主**
-（`scripts/dev-lab-wsl.ps1`，50600）。上游信号侧由 `upstream.yml` 的 `drift`（`next` / `alpha` / `pinned-0.2.2-rc.1`）+ `desktop-watch` 承担。
+（`scripts/dev-lab-wsl.ps1`，50600）。上游信号侧由 `upstream.yml` 的 `drift`（`pinned-0.3.0-rc.5` / `pinned-0.2.2-rc.1` / `next` / `alpha`）+ `desktop-watch` + `signals-watch` 承担。
