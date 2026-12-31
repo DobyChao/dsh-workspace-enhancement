@@ -757,6 +757,22 @@ export class SshRegistry extends Service {
     }
     this.nextId = maxId + 1
     this.currentId = state.currentId
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(() => () => { this.dispose() }, 'dsw ssh registry connections')
+    }
+  }
+
+  /** Dispose every live SSH chain and clear cached status probes (idempotent). */
+  dispose(): void {
+    for (const connection of this.live.values()) {
+      connection.dispose()
+    }
+    this.live.clear()
+    if (this.configConnection !== null) {
+      this.configConnection.dispose()
+      this.configConnection = null
+    }
+    this.probeCache.clear()
   }
 
   /**

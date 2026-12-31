@@ -67,14 +67,24 @@ function sseOf(step, index, model) {
 }
 
 /**
+ * Distinguish auxiliary non-agent requests (e.g. session-title generation, which
+ * send no tool definitions) so they never consume the main agent's scripted queue.
+ */
+export function isAuxiliaryRequest(body) {
+  return !Array.isArray(body?.tools) || body.tools.length === 0
+}
+
+/**
  * Start the fake model on 127.0.0.1 (ephemeral port).
  *
  * @param {Array<Record<string, unknown> | ((request: any) => any)>} steps - scripted replies.
- * @returns {Promise<{ server: import('node:http').Server, port: number, requests: any[] }>}
+ * @returns {Promise<{ server: import('node:http').Server, port: number, requests: any[], auxiliaryRequests: any[] }>}
  */
 export async function startFakeModel(steps) {
   const requests = []
+  const auxiliaryRequests = []
   let index = 0
+  let auxIndex = 0
   const server = createServer((req, res) => {
     const chunks = []
     req.on('data', chunk => chunks.push(chunk))
@@ -89,6 +99,22 @@ export async function startFakeModel(steps) {
       try {
         body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
       } catch { /* an unparseable body still gets the next scripted step */ }
+      if (isAuxiliaryRequest(body)) {
+        auxiliaryRequests.push(body)
+        const stepIndex = auxIndex
+        auxIndex += 1
+        const model = typeof body.model === 'string' && body.model !== '' ? body.model : 'e2e-fake'
+        const step = { text: 'e2e-l1 auxiliary' }
+        if (body.stream === true) {
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+          res.end(sseOf(step, 10_000 + stepIndex, model))
+        } else {
+          const { content, stop_reason } = blocksOf(step, 10_000 + stepIndex)
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ id: `e2eaux_${stepIndex}`, type: 'message', role: 'assistant', model, content, stop_reason, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }))
+        }
+        return
+      }
       requests.push(body)
       Promise.resolve()
         .then(() => {
@@ -117,5 +143,5 @@ export async function startFakeModel(steps) {
     server.once('error', bad)
     server.listen(0, '127.0.0.1', done)
   })
-  return { server, port: server.address().port, requests }
+  return { server, port: server.address().port, requests, auxiliaryRequests }
 }

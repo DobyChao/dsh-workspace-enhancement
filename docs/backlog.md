@@ -3,7 +3,7 @@
 > **本文件是项目唯一的待办/需求真相源。** 改状态改这里；其它文档只陈述结果，不得另立待办表。
 >
 > **分区 = 状态列**（闸门会拦，跨代理同一套）：§1 `doing` · §2 `todo`（P0→P3）· §3 `blocked` ·
-> §4 `done`/`shipped` · §5 `dropped` · §6 AgentTeams 子项（`blocked`/`todo`）。
+> §4 `done`/`shipped` · §5 `dropped`。
 > 一行只属于一个分区。`doing` 不得留在 §2。
 > §2 多一列「提出」（`YYYY-MM-DD`）：这行第一次写入待办的日期。备注写了更早的提出日时，列用那个日期。
 > §4 多一列「完成」（`YYYY-MM-DD`）：这行记入已完成区的日期。建档当天迁入的旧项记 2026-09-08；备注另写了更早的发布日时，列用发布日。
@@ -12,18 +12,20 @@
 > 调查、根因、已落地实现进 [`decisions/`](./decisions/) 或 [`rounds/`](./rounds/)。
 > 备注里的字面 `|` 必须写成 `\|`。
 >
-> **ID 贯穿**：提交尾行 `Refs: <ID>` → 测试名 → CHANGELOG → `docs/status.md`。
+> **ID 贯穿**：提交尾行 `Refs: <ID>` → 测试名 → CHANGELOG。
 
 ## 1. 当前进行中（doing）
 
 | ID | 标题 | 状态 | 优先级 | 备注 |
 |---|---|---|---|---|
 | REQ-I31 | 实验性切机器工具 | doing | P2 | 2026-10-27 已合入（PR #86）。待 owner a/b 复测 + UAT 步骤 5–15。见 [笔记](./notes/REQ-I31-switch-machine.md) |
+| INFRA-28 | INFRA 工程与 AGENTS.md 瘦身 | doing | P2 | 分支 `chore/INFRA-28-slim-infra-and-agents`：清理废弃脚本/基线/e2e，收窄支持窗口至 0.2.2+0.3.0，补齐无状态探针、Node 24 宿主作业与精简 AGENTS.md |
 
 ## 2. 已排期（todo，按优先级）
 
 | ID | 标题 | 状态 | 优先级 | 提出 | 备注 |
 |---|---|---|---|---|---|
+| UPSTREAM-16 | 核对 0.3.0-rc.4 `bwrapProfileArgs` 迁移至 `dsh-util-bwrap` | todo | P2 | 2026-12-26 | `dsh-sandbox-local@0.3.0-rc.4` 将 `bwrapProfileArgs` 迁入 `dsh-util-bwrap` 且写分支改遍历 `workspaceWritableRoots`；需核对 `src/remote-sandbox.ts` 行为并更新 `test/remote-sandbox-drift.test.ts` |
 | REQ-I33 | 斜杠指令新增工作区 | todo | P2 | 2026-11-13 | 2026-11-13 用户提，同日从 0.2.10 撤回：指令形态未定。目标仍是用斜杠指令新增工作区。 |
 | REQ-A7 | 包改名为远程工作区类名称 | todo | P2 | 2026-10-08 | 候选 `dsh-remote-workspace`，旧包 `npm deprecate` 指向新包；`sw_` / `dsw` 不动。UPSTREAM-6 已拍 A′。见 [ADR-0029](./decisions/ADR-0029-positioning-review.md) §4.1 |
 | REQ-A4 | 端口转发（local/reverse + autoStart） | todo | P3 | 2026-09-08 | 移植 dsh-remote forwards。延后见 `ADR-0005`。2026-09-22 从 P2 降到 P3 |
@@ -34,11 +36,8 @@
 | REQ-I25 | 混合门面未知方法默认转发本地委托 | todo | P3 | 2026-10-08 | 可逆窗 2026-10-28 到期，采纳 [ADR-0030](./decisions/ADR-0030-local-seams-stay-routed.md) 选项 B。实现未做：只拦带路径或 cwd 的方法，其余默认转发本地委托。 |
 ## 3. 被挡住 / 待拍板（blocked）
 
-推荐、代价与期限在 [拍板队列](./decisions/queue.md)。逾期的可逆项会让静态闸门变红。
-
 | ID | 标题 | 状态 | 优先级 | 备注 |
 |---|---|---|---|---|
-| INFRA-8 | AgentTeams 标准 profile 注册 | blocked | P2 | 配置在 `docs/agents.md`。**需所有者**写入宿主组合（代理不碰产品 profile）。子项 §6 |
 
 ## 4. 已完成（done / shipped，ID 留作追溯）
 
@@ -215,13 +214,7 @@
 | SEC-1 | 副根 `fs:r + exec:on` 绕过 | dropped | — | 随 `REQ-I7` 失去对象。调查留 `ADR-0012`（作废） |
 | SEC-2 | 主 workdir 写删只读副根 | dropped | — | 同上；围栏改由 `AUDIT-6` / `REQ-I9` 线 |
 | AUDIT-1 | 混合门面改为 `extends` 上游基类 | dropped | — | 不做：基类是 cordis Service，静默继承绕过世界路由。双侧反射契约承担（R39） |
-
-## 6. AgentTeams 标准轮次（INFRA-8 目标）
-
-| ID | 标题 | 状态 | 优先级 | 备注 |
-|---|---|---|---|---|
-| INFRA-8a | `dsw-round` profile | blocked | P2 | `docs/agents/dsw-round.yml`；待合入宿主组合 |
-| INFRA-8b | `dsw-spike` profile | blocked | P2 | `docs/agents/dsw-spike.yml`；待合入宿主组合 |
+| INFRA-8 | AgentTeams 标准 profile 注册 | dropped | — | 2026-12-25 随 INFRA-28 撤销：未接入宿主，清理对应配置文档与 §6 |
 
 ---
 

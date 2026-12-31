@@ -315,8 +315,17 @@ async function main() {
   } else {
     try {
       const root = await fetch(`${origin}/`, { headers: { cookie: session.cookie }, redirect: 'manual' })
-      if (root.status === 200) pass('GET / -> HTTP 200 (web transport serves the app)')
-      else fail(`GET / -> HTTP ${root.status} (expected 200)`)
+      if (root.status === 200) {
+        pass('GET / -> HTTP 200 (web transport serves the app)')
+        const html = await root.text()
+        if (/dsh-workspace-enhancement\/client\.js/.test(html)) {
+          pass('GET / references dsh-workspace-enhancement/client.js')
+        } else {
+          fail('GET / HTML does not reference dsh-workspace-enhancement/client.js')
+        }
+      } else {
+        fail(`GET / -> HTTP ${root.status} (expected 200)`)
+      }
     } catch (error) {
       fail(`GET / failed: ${String(error)}`)
     }

@@ -56,7 +56,7 @@ export class CoreSubprocessHandle implements SubprocessHandle {
   readonly done: Promise<SubprocessOutcome>
 
   get collected(): SubprocessHandle['collected'] {
-    return this.fallbackHandle?.collected ?? this.ownCollected
+    return this.ownCollected
   }
 
   private readonly stdoutCollector: SshOutputCollector | undefined
@@ -92,9 +92,29 @@ export class CoreSubprocessHandle implements SubprocessHandle {
     this.stderrCollector = isCollect(errMode)
       ? new SshOutputCollector(errMode.maxBytes, errMode.spill?.maxBytes, 'stderr', spillDir)
       : undefined
+    const stdoutCollector = this.stdoutCollector
+    const stderrCollector = this.stderrCollector
+    // Keep `collected` and both stream readers identity-stable across an async
+    // CORE_MISSING fallback: callers such as DSH's LocalBashExecutor capture
+    // `handle.collected.stdout/stderr` synchronously right after `spawn()`,
+    // before `hub.require()` settles. Forward reads rather than swapping objects.
     this.ownCollected = {
-      ...(this.stdoutCollector !== undefined ? { stdout: this.stdoutCollector } : {}),
-      ...(this.stderrCollector !== undefined ? { stderr: this.stderrCollector } : {}),
+      ...(stdoutCollector !== undefined
+        ? {
+            stdout: {
+              readFrom: (fromByte: number) =>
+                (this.fallbackHandle?.collected.stdout ?? stdoutCollector).readFrom(fromByte),
+            },
+          }
+        : {}),
+      ...(stderrCollector !== undefined
+        ? {
+            stderr: {
+              readFrom: (fromByte: number) =>
+                (this.fallbackHandle?.collected.stderr ?? stderrCollector).readFrom(fromByte),
+            },
+          }
+        : {}),
     }
     this.rgRewriter = spec.argv[0] === 'rg' && this.stdoutCollector !== undefined
       ? new RgStdoutRewriter(connectionId)
@@ -201,6 +221,7 @@ export class CoreSubprocessHandle implements SubprocessHandle {
       releaseHold()
       if (this.sshFallback !== undefined && isCoreMissingError(error)) {
         this.fallbackHandle = this.sshFallback()
+        if (this.terminatePending) this.fallbackHandle.terminate()
         const outcome = await this.fallbackHandle.done
         this.settle()
         return outcome

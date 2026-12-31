@@ -5,7 +5,7 @@
 # platform assumption. On a Windows host with WSL installed this verifies the
 # ubuntu job locally, before the commit leaves the machine.
 #
-#   wsl -e bash -lc "bash /mnt/d/<repo>/.tmp/verify-linux.sh"
+#   wsl -e bash -lc "bash /mnt/d/<repo>/scripts/verify-linux.sh"
 #
 # It copies the working tree into a scratch directory on the Linux filesystem
 # (node_modules is platform-specific, so it must be reinstalled there), runs
@@ -22,7 +22,7 @@ rm -rf "$DST"
 mkdir -p "$DST"
 cd "$SRC"
 tar --exclude=./node_modules --exclude=./lib --exclude=./.tmp \
-    --exclude=./e2e/artifacts --exclude=./.agent-teams --exclude=./.workbuddy \
+    --exclude=./.agent-teams --exclude=./.workbuddy \
     -cf - . | (cd "$DST" && tar -xf -)
 
 cd "$DST"
