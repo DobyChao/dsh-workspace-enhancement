@@ -14,9 +14,9 @@ on:
         type: boolean
         default: false
       dsh_tag:
-        description: '@deepseek-ai/dsh tag or version for e2e-l1'
+        description: '@deepseek-ai/dsh version or tag for e2e-l1 (defaults to supported 0.3.0-rc.5; override explicitly to test another release)'
         type: string
-        default: latest
+        default: '0.3.0-rc.5'
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -137,7 +137,7 @@ jobs:
           (echo > /dev/tcp/127.0.0.1/2222) 2>/dev/null || { echo "::error::sshd service container never listened on 2222"; exit 1; }
           npm ci
           npm run build
-          npm i -g "@deepseek-ai/dsh@${DSH_TAG:-latest}"
+          npm i -g "@deepseek-ai/dsh@${DSH_TAG:-0.3.0-rc.5}"
           CLI="$(npm root -g)/@deepseek-ai/dsh/lib/bin.js"
           node scripts/e2e-l1/run-cases.mjs \
             --cli "$CLI" \
