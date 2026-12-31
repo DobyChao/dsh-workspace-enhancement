@@ -95,7 +95,7 @@ function lastToolResultText(request) {
   return ''
 }
 
-/** Extract the background job id a previous sw_exec call reported. */
+/** Extract the background job id a previous bash call reported. */
 function backgroundJobIdOf(text) {
   return /started background job (\S+)/u.exec(text ?? '')?.[1]
 }
@@ -104,41 +104,49 @@ function backgroundJobIdOf(text) {
  * The L1 cases (matrix.md §3, process-level half). Every case is a FACTORY:
  * fresh closures per run carry state between scripted steps (the M4 job id,
  * the M5 probe path) without module-level mutable state.
+ *
+ * The session's primary workspace is remote, so commands execute through the
+ * official `bash` tool (with required `description`); `sw_exec` is reserved for
+ * secondary connected machines.
  */
 const CASES = [
   () => ({
     name: 'm3-echo',
-    task: 'run the echo command with sw_exec exactly as scripted',
+    task: 'run the echo command with bash exactly as scripted',
     steps: [
-      { tool_use: { name: 'sw_exec', input: { command: 'echo hi' } } },
+      { tool_use: { name: 'bash', input: { command: 'echo hi', description: 'Echo hi on the remote workspace' } } },
       { text: 'm3-echo done' },
     ],
     assert: ({ toolResults, final, exitCode }) => [
       { ok: exitCode === 0, label: 'exit code 0', detail: `got ${exitCode}` },
-      { ok: toolResults.some(result => (result.result ?? '').includes('hi')), label: 'tool result contains hi' },
+      { ok: toolResults.some(result => result.status !== 'error' && (result.result ?? '').includes('hi')), label: 'tool result contains hi' },
       { ok: final !== undefined && (final.text ?? '').includes('m3-echo done'), label: 'final answer emitted' },
     ],
   }),
   () => ({
     name: 'm3-exit3',
-    task: 'run the failing command with sw_exec exactly as scripted',
+    task: 'run the failing command with bash exactly as scripted',
     steps: [
-      { tool_use: { name: 'sw_exec', input: { command: 'exit 3' } } },
+      { tool_use: { name: 'bash', input: { command: 'exit 3', description: 'Exit with status 3 on the remote workspace' } } },
       { text: 'm3-exit3 done' },
     ],
-    assert: ({ toolResults }) => [
+    assert: ({ toolResults, final, exitCode }) => [
+      { ok: exitCode === 0, label: 'exit code 0', detail: `got ${exitCode}` },
       { ok: toolResults.some(result => (result.result ?? '').includes('[exit code: 3]')), label: '[exit code: 3] marker rendered' },
+      { ok: final !== undefined && (final.text ?? '').includes('m3-exit3 done'), label: 'final answer emitted' },
     ],
   }),
   () => ({
     name: 'm3-no-output',
-    task: 'run the silent command with sw_exec exactly as scripted',
+    task: 'run the silent command with bash exactly as scripted',
     steps: [
-      { tool_use: { name: 'sw_exec', input: { command: 'true' } } },
+      { tool_use: { name: 'bash', input: { command: 'true', description: 'Run a silent command on the remote workspace' } } },
       { text: 'm3-no-output done' },
     ],
-    assert: ({ toolResults }) => [
-      { ok: toolResults.some(result => (result.result ?? '').includes('(no output)')), label: '(no output) marker rendered' },
+    assert: ({ toolResults, final, exitCode }) => [
+      { ok: exitCode === 0, label: 'exit code 0', detail: `got ${exitCode}` },
+      { ok: toolResults.some(result => result.status !== 'error' && (result.result ?? '').includes('(no output)')), label: '(no output) marker rendered' },
+      { ok: final !== undefined && (final.text ?? '').includes('m3-no-output done'), label: 'final answer emitted' },
     ],
   }),
   () => {
@@ -150,7 +158,7 @@ const CASES = [
       name: 'm4-background',
       task: 'run the background job exactly as scripted, then read its output',
       steps: [
-        { tool_use: { name: 'sw_exec', input: { command: 'sleep 2 && echo done', run_in_background: true } } },
+        { tool_use: { name: 'bash', input: { command: 'sleep 2 && echo done', description: 'Run background sleep then echo done', run_in_background: true } } },
         (request) => {
           state.jobId = backgroundJobIdOf(lastToolResultText(request))
           return readOutput()
@@ -158,12 +166,14 @@ const CASES = [
         () => readOutput(),
         { text: 'm4-background done' },
       ],
-      assert: ({ toolResults }) => {
+      assert: ({ toolResults, final, exitCode }) => {
         const texts = toolResults.map(result => result.result ?? '')
         return [
+          { ok: exitCode === 0, label: 'exit code 0', detail: `got ${exitCode}` },
           { ok: state.jobId !== undefined, label: 'background job id captured' },
           { ok: texts.some(text => text.includes('done')), label: 'job output contains done' },
-          { ok: texts.some(text => /exit code: 0/u.test(text)), label: 'job exit marker present' },
+          { ok: texts.some(text => /exit code: 0|\[status: completed\b/u.test(text)), label: 'job completion marker present' },
+          { ok: final !== undefined && (final.text ?? '').includes('m4-background done'), label: 'final answer emitted' },
         ]
       },
     }
@@ -178,11 +188,13 @@ const CASES = [
         { tool_use: { name: 'read', input: { file_path: probePath } } },
         { text: 'm5-fs done' },
       ],
-      assert: ({ toolResults }) => [
+      assert: ({ toolResults, final, exitCode }) => [
+        { ok: exitCode === 0, label: 'exit code 0', detail: `got ${exitCode}` },
         { ok: toolResults.length >= 2, label: 'write and read both executed', detail: `${toolResults.length} tool results` },
         { ok: toolResults.every(result => result.status !== 'error'), label: 'no tool errors' },
         { ok: toolResults.some(result => (result.result ?? '').includes('dsw e2e-l1 fs probe')), label: 'read-back content matches' },
         { ok: !toolResults.some(result => /version mismatch|\bCAS\b|stale/u.test(result.result ?? '')), label: 'no CAS/version false positives' },
+        { ok: final !== undefined && (final.text ?? '').includes('m5-fs done'), label: 'final answer emitted' },
       ],
     }
   },
@@ -211,7 +223,13 @@ async function runCase(makeCase) {
     })
     const proc = spawn(process.execPath, [resolveCli(), '--profile', 'l1', '--json', test.task], {
       cwd: placeholderCwd,
-      env: { ...env, DSH_HOME: home },
+      env: {
+        ...env,
+        DSH_HOME: home,
+        DEEPSEEK_API_KEY: 'sk-e2e-l1-dummy',
+        DEEPSEEK_BASE_URL: `http://127.0.0.1:${fake.port}`,
+        DSH_PERMISSION_MODE: env.DSH_PERMISSION_MODE ?? 'danger-full-access',
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     })
@@ -238,7 +256,10 @@ async function runCase(makeCase) {
     ])
     if (outcome === 'timeout') {
       proc.kill('SIGKILL')
-      fail(`${test.name}: the host did not exit within ${caseTimeoutMs}ms`)
+      const sawFinal = events.some(event => event.type === 'final')
+      fail(`${test.name}: the host did not exit within ${caseTimeoutMs}ms (final=${sawFinal}, fakeRequests=${fake.requests.length})`)
+      say(`     events: ${JSON.stringify(events).slice(0, 1200)}`)
+      say(`     stderr tail: ${stderr.join('').slice(-1000)}`)
       return false
     }
     const toolResults = events.filter(event => event.type === 'tool_result')
