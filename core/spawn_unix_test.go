@@ -144,3 +144,60 @@ func TestSpawnStartSetsProcessGroup(t *testing.T) {
 	}
 	h.terminate(job)
 }
+
+// TestSpawnInheritedPipeBoundedByWaitDelay verifies that if a background
+// descendant keeps stdout/stderr open after the direct child exits 0,
+// cmd.WaitDelay bounds the wait, drains the parent's output before spawn.exit,
+// and preserves exit code 0 instead of misreporting ErrWaitDelay as exit 1.
+func TestSpawnInheritedPipeBoundedByWaitDelay(t *testing.T) {
+	var mu sync.Mutex
+	jobs := map[string]*recordedJob{}
+	h := newSpawnHub("", func(job, method string, payload any) {
+		recordHubEvent(&mu, jobs, job, method, payload)
+	})
+	h.waitDelay = 250 * time.Millisecond
+
+	start := time.Now()
+	job, err := h.start([]string{"sh", "-c", "printf 'parent-ok\\n'; (sleep 15) &"}, "", nil)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	h.mu.Lock()
+	proc := h.procs[job]
+	h.mu.Unlock()
+	var pgid int
+	if proc != nil && proc.cmd.Process != nil {
+		pgid = proc.cmd.Process.Pid
+	}
+	t.Cleanup(func() {
+		if pgid > 0 {
+			killProcessGroup(pgid)
+		}
+	})
+
+	rec := getRecordedJob(&mu, jobs, job)
+	select {
+	case <-rec.done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("spawn.exit blocked waiting for descendant holding inherited pipe")
+	}
+	elapsed := time.Since(start)
+	if elapsed >= 4*time.Second {
+		t.Fatalf("wait exceeded WaitDelay bound: %v", elapsed)
+	}
+
+	rec.mu.Lock()
+	gotOut := rec.stdout.String()
+	gotCode := rec.exitCode
+	after := rec.outAfterExit
+	rec.mu.Unlock()
+	if after != 0 {
+		t.Fatalf("received %d output event(s) after spawn.exit", after)
+	}
+	if !strings.Contains(gotOut, "parent-ok") {
+		t.Fatalf("stdout=%q missing parent-ok", gotOut)
+	}
+	if gotCode != 0 {
+		t.Fatalf("exitCode=%d want 0 (WaitDelay should preserve child exit status)", gotCode)
+	}
+}
