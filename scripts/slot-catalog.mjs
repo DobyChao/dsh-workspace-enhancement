@@ -94,10 +94,9 @@ function die(message) {
  * @returns the evaluated array, or `undefined` when the binding is absent.
  */
 function readLiteral(source, name) {
-  const marker = `const ${name} = [`
-  const start = source.indexOf(marker)
-  if (start === -1) return undefined
-  const open = source.indexOf('[', start)
+  const hit = new RegExp(`(?:const|let|var)\\s+${name}\\s*=\\s*\\[`).exec(source)
+  if (hit === null) return undefined
+  const open = source.indexOf('[', hit.index)
   let depth = 0
   let end = -1
   let quote = null

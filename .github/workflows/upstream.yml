@@ -2,7 +2,7 @@ name: Upstream drift
 
 # Sentinel for "the host moved and nobody told us".
 # Runs pinned regression lanes for every declared support family
-# (`^0.2.2-rc.1 || ^0.3.0-rc.1`) plus forward drift probes (`next`, `alpha`)
+# (`^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-rc.1`) plus forward drift probes (`next`, `alpha`)
 # on Node 24 (required by `@deepseek-ai/dsh >= 0.2.2`), plus two zero-baseline
 # stateless probes: desktop web-template invariant and host latest/SSH signals.
 on:
@@ -104,6 +104,9 @@ jobs:
           - channel: alpha
             tag: alpha
             family: ''
+          - channel: pinned-0.4.0-rc.2
+            tag: ''
+            family: 0.4.0-rc.2
           - channel: pinned-0.3.0-rc.5
             tag: ''
             family: 0.3.0-rc.5
@@ -140,6 +143,13 @@ jobs:
               PKGS="$PKGS $name@$v"
             else
               echo "::warning::$name has no '$WANT' release — skipped"
+            fi
+          done
+          for dep in @deepseek-ai/cordis @deepseek-ai/schemastery; do
+            range="$(npm view "@deepseek-ai/dsh-fs@$WANT" "peerDependencies.$dep" 2>/dev/null | tail -1 | tr -d "'" || true)"
+            if [ -n "$range" ]; then
+              v="$(npm view "$dep@$range" version 2>/dev/null | tail -1 | awk '{print $NF}' | tr -d "'" | sed -E 's/.*@//' || true)"
+              if [ -n "$v" ]; then PKGS="$PKGS $dep@$v"; fi
             fi
           done
           echo "family=$PKGS" >> "$GITHUB_OUTPUT"

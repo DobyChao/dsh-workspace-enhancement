@@ -65,7 +65,7 @@ npm run build
 dsh plugin --profile web add <this-repo-path>
 ```
 
-- Plugin minimum: Node ≥ 22.8 (`engines.node`). The real host follows `@deepseek-ai/dsh`'s own requirement — for example, `0.3.0-rc.5` requires Node `^24.22.3 || >=26.13.1`. Building from source also needs Go 1.22+ to compile `dsh-core`. `npm run build` still finishes without Go, but then there is no remote component to deploy.
+- Plugin minimum: Node ≥ 22.8 (`engines.node`). The real host follows `@deepseek-ai/dsh`'s own requirement — for example, `0.4.0-rc.2` and `0.3.0-rc.5` require Node `^24.22.3 || >=26.13.1`. Building from source also needs Go 1.22+ to compile `dsh-core`. `npm run build` still finishes without Go, but then there is no remote component to deploy.
 - If the first `add` fails because pnpm blocked install scripts, allow `ssh2` and `cpu-features` under `allowBuilds` in the profile's `pnpm-workspace.yaml`, then re-run it.
 
 ## Compatibility
@@ -74,8 +74,7 @@ Check your host with `dsh --version`:
 
 | DSH host | Install |
 |---|---|
-| The `0.4` line (including npm `latest` `0.4.0-rc.*`) | not supported yet |
-| The `0.3.0` and `0.2.2` lines | latest |
+| The `0.4.0`, `0.3.0`, and `0.2.2` lines | latest |
 | The `0.2.1` and `0.2.0` lines, and `0.1.7-rc.2` | `0.3.1` (unmaintained) |
 | The `0.1.5` line | `0.2.2` |
 | `alpha` builds, the `0.1.2` family and older | not supported |

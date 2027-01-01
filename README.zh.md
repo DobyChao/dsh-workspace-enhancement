@@ -65,7 +65,7 @@ npm run build
 dsh plugin --profile web add <本仓库路径>
 ```
 
-- 插件自身最低要求 Node ≥ 22.8（`engines.node`）；运行真实宿主还需满足 `@deepseek-ai/dsh` 自身要求（例如 `0.3.0-rc.5` 的 CLI `engines.node` 为 `^24.22.3 || >=26.13.1`）。从源码构建还需要 Go 1.22+ 来编 `dsh-core`。没有 Go 时 `npm run build` 仍能完成，但没有可部署的远程组件。
+- 插件自身最低要求 Node ≥ 22.8（`engines.node`）；运行真实宿主还需满足 `@deepseek-ai/dsh` 自身要求（例如 `0.4.0-rc.2` 与 `0.3.0-rc.5` 的 CLI `engines.node` 为 `^24.22.3 || >=26.13.1`）。从源码构建还需要 Go 1.22+ 来编 `dsh-core`。没有 Go 时 `npm run build` 仍能完成，但没有可部署的远程组件。
 - 首次 `add` 若因 pnpm 拦截安装脚本而失败：在 profile 的 `pnpm-workspace.yaml` 里把 `ssh2` 和 `cpu-features` 加进 `allowBuilds`，然后重跑。
 
 ## 版本兼容
@@ -74,8 +74,7 @@ dsh plugin --profile web add <本仓库路径>
 
 | DSH 宿主 | 安装 |
 |---|---|
-| `0.4` 线（含 npm `latest` 的 `0.4.0-rc.*`） | 暂不支持 |
-| `0.3.0`、`0.2.2` 线 | 最新版 |
+| `0.4.0`、`0.3.0`、`0.2.2` 线 | 最新版 |
 | `0.2.1`、`0.2.0` 线，以及 `0.1.7-rc.2` | `0.3.1`（停止维护） |
 | `0.1.5` 线 | `0.2.2` |
 | `alpha` 构建、`0.1.2` 家族及更早 | 不支持 |

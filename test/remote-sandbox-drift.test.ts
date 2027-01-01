@@ -15,7 +15,8 @@
  */
 
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import {
   REMOTE_BWRAP_PROFILE_READ_ONLY,
@@ -28,12 +29,25 @@ import {
  * then ②). Whichever exists is the authority for this machine.
  */
 const UPSTREAM_CANDIDATES: readonly string[] = [
+  String.raw`C:\Users\Admin\.dsh-lab\profiles\node_modules\@deepseek-ai\dsh-util-bwrap\lib\index.js`,
   String.raw`C:\Users\Admin\.dsh-lab\profiles\node_modules\@deepseek-ai\dsh-sandbox-local\lib\index.js`,
+  String.raw`C:\Users\Admin\AppData\Roaming\npm\node_modules\@deepseek-ai\dsh\node_modules\@deepseek-ai\dsh-util-bwrap\lib\index.js`,
   String.raw`C:\Users\Admin\AppData\Roaming\npm\node_modules\@deepseek-ai\dsh\node_modules\@deepseek-ai\dsh-sandbox-local\lib\index.js`,
 ]
 
 function deployedUpstreamPath(): string | undefined {
-  return UPSTREAM_CANDIDATES.find(candidate => existsSync(candidate))
+  const hit = UPSTREAM_CANDIDATES.find(candidate => existsSync(candidate))
+  if (hit === undefined) return undefined
+  const real = realpathSync(hit)
+  if (!real.includes('dsh-util-bwrap')) {
+    try {
+      const source = readFileSync(real, 'utf-8')
+      if (source.includes('@deepseek-ai/dsh-util-bwrap')) {
+        return createRequire(real).resolve('@deepseek-ai/dsh-util-bwrap')
+      }
+    } catch { /* fall through to the original candidate */ }
+  }
+  return real
 }
 
 /** The `const args = [...]` literal of upstream `bwrapProfileArgs(policy)`. */
@@ -89,9 +103,9 @@ test('drift pin: the deployed upstream bwrap profile matches the local derivatio
   const body = branch as string
   assert.equal(/args\.push\("--tmpfs", "\/tmp"\);/.test(body), true, 'upstream still pushes --tmpfs /tmp')
   assert.equal(
-    /args\.push\("--bind", policy\.workspaceRoot, policy\.workspaceRoot\);/.test(body),
+    /args\.push\("--bind", (?:policy\.workspaceRoot, policy\.workspaceRoot|root, root)\);/.test(body),
     true,
-    'upstream still binds the workspace root to itself',
+    'upstream still binds each writable workspace root to itself',
   )
   const pushed = [...body.matchAll(/args\.push\(([^)]*)\)/g)]
     .map(match => match[1] as string)

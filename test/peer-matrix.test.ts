@@ -97,6 +97,7 @@ test('repository package.json declared peer families are all pinned in upstream.
   const peerRange = String(pkg.peerDependencies['@deepseek-ai/dsh-fs'])
   const result = auditDeclaredPeerCoverage(peerRange, workflow)
   assert.equal(result.ok, true, `missing pinned lane(s): ${result.missing.join(', ')}`)
+  assert.ok(result.pinned.includes('0.4.0-rc.2'))
   assert.ok(result.pinned.includes('0.3.0-rc.5'))
   assert.ok(result.pinned.includes('0.2.2-rc.1'))
 })
