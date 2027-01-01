@@ -24,8 +24,9 @@ test('every upstream matrix channel belongs to exactly one tracker', () => {
 test('pinned supported family failures are aggregated independently from next and alpha', () => {
   const result = classifyDrift(channels.map((c: string) => job(c, c.startsWith('pinned') ? 'failure' : 'success', c.startsWith('pinned') ? 'failure' : 'success')))
   assert.deepEqual(result.map(x => x.state), ['passed', 'passed', 'failed'])
-  assert.equal(result[2]!.lanes.length, 2)
+  assert.equal(result[2]!.lanes.length, 3)
   const report = renderDriftReport(result[2]!, 'https://example.test/run/1')
+  assert.match(report, /pinned-0\.4\.0-rc\.2/)
   assert.match(report, /pinned-0\.3\.0-rc\.5/)
   assert.match(report, /pinned-0\.2\.2-rc\.1/)
 })
@@ -83,7 +84,7 @@ test('no evidence causes zero writes; complete recovery closes only bot tracker'
   await syncAlert({ github: human.github, repo, title, state: 'passed', report: 'all green' })
   assert.deepEqual(human.calls, [])
 })
-test('passing pinned 0.2.2/0.3.0 lanes never auto-closes legacy 4-family issue #115', async () => {
+test('passing pinned 0.2.2/0.3.0/0.4.0 lanes never auto-closes legacy 4-family issue #115', async () => {
   const legacyTitle = '[upstream drift] pinned legacy host families'
   assert.notEqual(driftGroups[2]!.title, legacyTitle)
   const f = fake([{ number: 115, title: legacyTitle, user: bot }])

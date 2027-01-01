@@ -9,7 +9,7 @@
 
 | 插件版本 | 宿主 `@deepseek-ai/dsh` | 状态 | 说明 |
 |---|---|---|---|
-| 下一版（Unreleased） | `^0.2.2-rc.1 || ^0.3.0-rc.1`（**联合双家族**；`0.1.7`–`0.2.1` 随 `INFRA-28` 退场） | 支持 | 远程组件仍 `0.2.9`（无 Go 改动，不改版本门、不改 compatHashes，同线不重部署）。`INFRA-28` 将支持窗口收窄为 `^0.2.2-rc.1 || ^0.3.0-rc.1`（dev 对齐 `^0.3.0-rc.1`），不再维护 `0.1.7`–`0.2.1` 老宿主；停留在这些旧宿主的用户可固定使用已发布的 `0.3.1`（停止维护） |
+| 下一版（Unreleased） | `^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-rc.1`（**联合三家族**；`0.1.7`–`0.2.1` 随 `INFRA-28` 退场） | 支持 | 13 个 seam peer 扩为三家族（`^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-rc.1`；dev 对齐 `^0.3.0-rc.1`），正式覆盖 `0.4.0-rc.1` / `0.4.0-rc.2` 及同 tuple 后续版本；不再维护 `0.1.7`–`0.2.1` 老宿主（停留在这些旧宿主的用户可固定使用已发布的 `0.3.1`，停止维护）。实证：`0.4.0-rc.2` 宿主真 boot smoke（首页 200、`client.js` 引用、`/api/dsw/connections.list` 200 `result.ok=true`）与无 Core 5/5 L1 均通过 |
 | 0.3.1 | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1`（**联合五家族**，与 0.3.0 相同） | 支持 | npm `0.3.1`（2026-12-25，[v0.3.1](https://github.com/DobyChao/dsh-workspace-enhancement/releases/tag/v0.3.1)）。插件 `0.3.1`，远程组件仍 `0.2.9`（无 Go 改动，不改版本门、不改 compatHashes，同线不重部署）。peer 不变（仍为五家族，也是最后一个支持 `0.1.7`–`0.2.1` 的版本）。收录 [#117](https://github.com/DobyChao/dsh-workspace-enhancement/pull/117) `REQ-I20`、[#118](https://github.com/DobyChao/dsh-workspace-enhancement/pull/118) `UX-21`、[#119](https://github.com/DobyChao/dsh-workspace-enhancement/pull/119) `REQ-I32`、[#120](https://github.com/DobyChao/dsh-workspace-enhancement/pull/120) `BUG-33` |
 | 0.3.0 | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1`（**联合五家族**） | 支持 | npm `0.3.0`（2026-12-14，[v0.3.0](https://github.com/DobyChao/dsh-workspace-enhancement/releases/tag/v0.3.0)）；tag 打在 2026-12-14。插件 `0.3.0`，远程组件仍 `0.2.9`（无 Go 改动，不改版本门、不改 compatHashes，同线不重部署）。13 个 seam peer 追加 `^0.3.0-rc.1`（不删旧范围；devDependencies 仍是 `^0.1.7-rc.2`）。`^0.3.0-rc.1` 覆盖同 tuple 的更晚预发布，不含 `0.3.0-alpha.*`。收录 [#113](https://github.com/DobyChao/dsh-workspace-enhancement/pull/113) `UPSTREAM-15`（`writeBytes`：混合门面、SFTP 引擎和远程组件写路径）。`next` 装 `0.3.0-rc.*`；离开 0.2.2 后补 `pinned-0.2.2-rc.1`。 |
 | 0.2.11 | `^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1`（**联合四家族**，与 0.2.10 相同） | 支持 | npm `0.2.11`（2026-12-05，[v0.2.11](https://github.com/DobyChao/dsh-workspace-enhancement/releases/tag/v0.2.11)）；tag 打在 2026-12-02。插件 `0.2.11`，远程组件仍 `0.2.9`（无 Go 改动，同线不重部署）。peer 不改。收录 [#107](https://github.com/DobyChao/dsh-workspace-enhancement/pull/107) `BUG-32`（目录选择器滚轮留在列表内）、[#101](https://github.com/DobyChao/dsh-workspace-enhancement/pull/101) `BUG-31`（可恢复围栏失败同会话重开一次 serve，Fixes #68）、[#102](https://github.com/DobyChao/dsh-workspace-enhancement/pull/102) `FIX-8` / `INFRA-12` / `UX-18`、[#106](https://github.com/DobyChao/dsh-workspace-enhancement/pull/106) `UX-20`（注册表级 `ssh://` 文件路由）。 |
@@ -70,27 +70,28 @@
 
 | 层 | 机制 | 位置 | 触发 |
 |---|---|---|---|
-| L1 静态 | 所有 peer 必须声明**同一个**范围（当前 `^0.2.2-rc.1 || ^0.3.0-rc.1`）；dev 必须是该范围里的一个备选；peer 范围必须带 `-rc.`；宿主包不得进 `dependencies`；每个已声明家族在 `upstream.yml` 的 `drift` YAML 矩阵里都必须有显式固定 `family:` 验证行（`next` / `alpha` 仅作前瞻探针，不替代已声明家族的固定回归覆盖） | `scripts/check.mjs` #6 | 每次 `npm run check` |
+| L1 静态 | 所有 peer 必须声明**同一个**范围（当前 `^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-rc.1`）；dev 必须是该范围里的一个备选；peer 范围必须带 `-rc.`；宿主包不得进 `dependencies`；每个已声明家族在 `upstream.yml` 的 `drift` YAML 矩阵里都必须有显式固定 `family:` 验证行（`next` / `alpha` 仅作前瞻探针，不替代已声明家族的固定回归覆盖） | `scripts/check.mjs` #6 | 每次 `npm run check` |
 | L2 升级 | Renovate 把 `@deepseek-ai/*` 分组为一个 PR（peer 与 dev 同步升级），禁止自动合并 | `renovate.json` | 每周 |
-| L3 哨兵 | 四条 drift 通道（`pinned-0.3.0-rc.5` / `pinned-0.2.2-rc.1` 两条固定回归通道 + `next` / `alpha` 两条前瞻漂移探针，均在 Node 24 上跑真宿主 boot + `client.js` 引用 + `/api/dsw/connections.list` 强断言），自动汇总并关闭恢复的 issue（使用独立标题，不误关旧 4 家族告警 #115）；两条零 baseline 无状态轻探：`scripts/upstream-signals.mjs`（校验 `dsh@latest` 仍在 peer 范围内 + 官方 SSH 四包未入默认组合）与 `scripts/upstream-desktop.mjs`（剥注释与字符串字面量后校验 `project-manager.ts` 仍用 `PROFILE_TEMPLATES.web`，使用独立告警标题，不误关旧 4 文件基线告警 #79） | `.github/workflows/upstream.yml` + `scripts/upstream-signals.mjs` + `scripts/upstream-desktop.mjs` | 每周一 + 每周四 + 手动 |
+| L3 哨兵 | 五条 drift 通道（`pinned-0.4.0-rc.2` / `pinned-0.3.0-rc.5` / `pinned-0.2.2-rc.1` 三条固定回归通道 + `next` / `alpha` 两条前瞻漂移探针，均在 Node 24 上跑真宿主 boot + `client.js` 引用 + `/api/dsw/connections.list` 强断言），自动汇总并关闭恢复的 issue（使用独立标题，不误关旧 4 家族告警 #115）；两条零 baseline 无状态轻探：`scripts/upstream-signals.mjs`（校验 `dsh@latest` 仍在 peer 范围内 + 官方 SSH 四包未入默认组合）与 `scripts/upstream-desktop.mjs`（剥注释与字符串字面量后校验 `project-manager.ts` 仍用 `PROFILE_TEMPLATES.web`，使用独立告警标题，不误关旧 4 文件基线告警 #79） | `.github/workflows/upstream.yml` + `scripts/upstream-signals.mjs` + `scripts/upstream-desktop.mjs` | 每周一 + 每周四 + 手动 |
 | L4 运行时 | 能力探测而非版本假设：可选服务 `ctx.get()` 判空、特性探测、双键回退、首用 fail-loud | `src/**`（见下） | 运行期 |
 
 L3 的判读：它红不代表要立刻改代码，而是**代表"上游已经变了，你需要看一眼"**——
 这正是"上游非兼容修改识别"想要的信号。
 
-### 3.1 四通道哨兵：为什么要盯前瞻通道，也要固定回归每个已声明家族
+### 3.1 五通道哨兵：为什么要盯前瞻通道，也要固定回归每个已声明家族
 
 npm 上 `@deepseek-ai/dsh` 家族有三个移动通道：`latest` → `next`（rc）→ `alpha`（下一代）。
-**破坏性接缝变更最先落在 alpha**，其内容迟早被提升为 rc；而 `next` 一旦切到下一代（例如 2026-12-27 `next` 已切到 `0.4.0-rc.1`，`latest` 停在 `0.3.0-rc.5`），仅靠 `next` 就会让已声明支持的主力家族失去回归覆盖。因此哨兵对每个已声明支持家族保留固定精确通道，同时用 `next` / `alpha` 做前瞻漂移探针：
+**破坏性接缝变更最先落在 alpha**，其内容迟早被提升为 rc；而 `next` 一旦切到下一代，仅靠 `next` 就会让已声明支持的主力家族失去回归覆盖。因此哨兵对每个已声明支持家族保留固定精确通道，同时用 `next` / `alpha` 做前瞻漂移探针：
 
 | 通道 | 解析目标 | 含义 |
 |---|---|---|
-| `pinned-0.3.0-rc.5` | `0.3.0-rc.5` | 当前主力支持家族（`0.3.0`）精确回归通道（Node 24 真宿主 boot + `client.js` + `/api/dsw/connections.list`） |
-| `pinned-0.2.2-rc.1` | `0.2.2-rc.1` | 上一代支持家族（`0.2.2`）精确回归通道（Node 24 真宿主 boot）；与 `pinned-0.3.0-rc.5` 共用独立告警标题，避免误关旧 4 家族告警 #115 |
-| `next` | 当前移动 rc（`0.4.0-rc.*`） | 前瞻 rc 漂移探针，不替代已声明家族的固定回归通道 |
-| `alpha` | 下一代 alpha（`0.4.0-alpha.*`） | 提前预警，不是合并阻断 |
+| `pinned-0.4.0-rc.2` | `0.4.0-rc.2` | 当前最新支持家族（`0.4.0`，与 `latest` 对齐）精确回归通道（Node 24 真宿主 boot + `client.js` + `/api/dsw/connections.list`） |
+| `pinned-0.3.0-rc.5` | `0.3.0-rc.5` | 上一代主力支持家族（`0.3.0`）精确回归通道（Node 24 真宿主 boot + `client.js` + `/api/dsw/connections.list`） |
+| `pinned-0.2.2-rc.1` | `0.2.2-rc.1` | 支持窗口底线家族（`0.2.2`）精确回归通道（Node 24 真宿主 boot）；三条 pinned 通道共用独立告警标题，避免误关旧 4 家族告警 #115 |
+| `next` | 当前移动 rc | 前瞻 rc 漂移探针，不替代已声明家族的固定回归通道 |
+| `alpha` | 下一代 alpha（`0.4.1-alpha.*`） | 提前预警，不是合并阻断 |
 
-> **`0.1.7` / `0.2.0` / `0.2.1` 通道已于 2026-12-26 随 `INFRA-28` 退场**：支持窗口将在下一版收窄为 `^0.2.2-rc.1 || ^0.3.0-rc.1`（已发布的 `0.3.1` 仍保持五家族），旧 4 家族告警 #115、旧 baseline 告警 #64 / #66 及旧 4 文件桌面基线告警 #79 由所有者在合入后关闭留痕。
+> **`0.1.7` / `0.2.0` / `0.2.1` 通道已于 2026-12-26 随 `INFRA-28` 退场**：支持窗口将在下一版收窄为 `^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-rc.1`（已发布的 `0.3.1` 仍保持五家族），旧 4 家族告警 #115、旧 baseline 告警 #64 / #66 及旧 4 文件桌面基线告警 #79 由所有者在合入后关闭留痕。
 >
 > **seam 包自身的 `latest` 不作数**：家族信号以宿主包 `@deepseek-ai/dsh` 的 dist-tag 为准。闸门 #6 解析 `upstream.yml` 的 `drift` 实际 YAML 矩阵行（非注释字符串匹配），强制要求每个已声明支持家族都具备显式固定 `family:` 验证行。
 
