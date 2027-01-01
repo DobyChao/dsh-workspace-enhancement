@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -9,7 +10,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
+
+// defaultSpawnWaitDelay bounds how long cmd.Wait waits for stdout/stderr pipes
+// to hit EOF after the direct child exits (e.g. a detached descendant that
+// inherited stdout/stderr). Normal commands close their pipes on exit, so this
+// delay is never incurred on the normal path.
+const defaultSpawnWaitDelay = 2 * time.Second
 
 type spawnProc struct {
 	cmd   *exec.Cmd
@@ -17,15 +25,38 @@ type spawnProc struct {
 }
 
 type spawnHub struct {
-	mu      sync.Mutex
-	next    atomic.Int64
-	procs   map[string]*spawnProc
-	binDir  string
-	writeEv func(job, method string, payload any)
+	mu        sync.Mutex
+	next      atomic.Int64
+	procs     map[string]*spawnProc
+	binDir    string
+	waitDelay time.Duration
+	writeEv   func(job, method string, payload any)
+}
+
+type spawnEventWriter struct {
+	hub    *spawnHub
+	job    string
+	method string
+}
+
+func (w *spawnEventWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	w.hub.writeEv(w.job, w.method, map[string]any{
+		"job": w.job,
+		"b64": base64.StdEncoding.EncodeToString(p),
+	})
+	return len(p), nil
 }
 
 func newSpawnHub(binDir string, writeEv func(job, method string, payload any)) *spawnHub {
-	return &spawnHub{procs: map[string]*spawnProc{}, binDir: binDir, writeEv: writeEv}
+	return &spawnHub{
+		procs:     map[string]*spawnProc{},
+		binDir:    binDir,
+		waitDelay: defaultSpawnWaitDelay,
+		writeEv:   writeEv,
+	}
 }
 
 func (h *spawnHub) start(argv []string, cwd string, env map[string]string) (string, error) {
@@ -59,32 +90,38 @@ func (h *spawnHub) start(argv []string, cwd string, env map[string]string) (stri
 	if err != nil {
 		return "", err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return "", err
+	// Stream stdout/stderr via io.Writer rather than StdoutPipe/StderrPipe so
+	// cmd.Wait() waits for os/exec's internal copy goroutines to drain all
+	// buffered output before returning and emitting spawn.exit. WaitDelay caps
+	// the drain window if a detached descendant keeps the pipe write end open.
+	cmd.Stdout = &spawnEventWriter{hub: h, job: job, method: "spawn.stdout"}
+	cmd.Stderr = &spawnEventWriter{hub: h, job: job, method: "spawn.stderr"}
+	if h.waitDelay > 0 {
+		cmd.WaitDelay = h.waitDelay
+	} else {
+		cmd.WaitDelay = defaultSpawnWaitDelay
 	}
 	// BUG-9: the child becomes its own process-group leader, so terminate can
 	// kill the WHOLE group. Without this, kill(pid) only removes the direct
 	// child (the shell) and the user's actual task survives server-side.
 	setProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
 		return "", err
 	}
 	h.mu.Lock()
 	h.procs[job] = &spawnProc{cmd: cmd, stdin: stdin}
 	h.mu.Unlock()
-	go h.pump(job, "spawn.stdout", stdout)
-	go h.pump(job, "spawn.stderr", stderr)
 	go func() {
 		waitErr := cmd.Wait()
+		_ = stdin.Close()
 		exit := 0
 		if waitErr != nil {
-			if ee, ok := waitErr.(*exec.ExitError); ok {
+			var ee *exec.ExitError
+			if errors.As(waitErr, &ee) {
 				exit = ee.ExitCode()
+			} else if errors.Is(waitErr, exec.ErrWaitDelay) && cmd.ProcessState != nil {
+				exit = cmd.ProcessState.ExitCode()
 			} else {
 				exit = 1
 			}
@@ -95,22 +132,6 @@ func (h *spawnHub) start(argv []string, cwd string, env map[string]string) (stri
 		h.writeEv(job, "spawn.exit", map[string]any{"job": job, "exitCode": exit, "signal": nil})
 	}()
 	return job, nil
-}
-
-func (h *spawnHub) pump(job, method string, r io.Reader) {
-	buf := make([]byte, 32*1024)
-	for {
-		n, err := r.Read(buf)
-		if n > 0 {
-			h.writeEv(job, method, map[string]any{
-				"job": job,
-				"b64": base64.StdEncoding.EncodeToString(buf[:n]),
-			})
-		}
-		if err != nil {
-			return
-		}
-	}
 }
 
 func (h *spawnHub) terminate(job string) {
